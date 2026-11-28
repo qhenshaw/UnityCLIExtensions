@@ -2972,7 +2972,7 @@ Add-Check 'uitk.edit-mode' $uiRow 'in Edit mode, click and set_value exit 6 nami
     "click, set_value exit 6 naming editor.playmode start; tree and query read HUD; $($seen -join ', ')"
 }
 
-Add-Check 'uitk.play-mode' $uiRow 'in Play mode, on a UIDocument made from the scratch UXML: tree and query show it, click on the Button runs its handler (the Label changes), set_value changes a Toggle (its change event fires), a Slider, a DropdownField, a TextField and a Label; clicks and values that would do nothing or can''t be taken fail with the fix; leaving Play mode leaves a clean scene' {
+Add-Check 'uitk.play-mode' $uiRow 'in Play mode, on a UIDocument made from the scratch UXML: tree and query show it, click on the Button runs its handler (the Label changes), a click on a VisualElement reaches a ClickEvent callback that checks for the left button, set_value changes a Toggle (its change event fires), a Slider, a DropdownField, a TextField and a Label; clicks and values that would do nothing or can''t be taken fail with the fix; leaving Play mode leaves a clean scene' {
     Reset-UiFiles
     $scenes = Invoke-Cli @('scene', 'list_open', '--format', 'json')
     Expect (-not (@($scenes.json) | Where-Object { $_.isDirty })) "an open scene has unsaved changes: $(Short $scenes.stdout)"
@@ -2985,6 +2985,8 @@ var root = doc.rootVisualElement;
 var label = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Label>(root, "status");
 int n = 0;
 UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Button>(root, "start").clicked += () => { n++; label.text = "clicked " + n; };
+var tile = new UnityEngine.UIElements.VisualElement { name = "tile" }; tile.style.width = 40; tile.style.height = 40; root.Add(tile);
+tile.RegisterCallback<UnityEngine.UIElements.ClickEvent>(e => { if (e.button == 0) label.text = "tile left"; });
 UnityEngine.UIElements.INotifyValueChangedExtensions.RegisterValueChangedCallback(UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Toggle>(root, "sound"), e => label.text = "sound " + e.newValue);
 return root.panel != null && UnityEditor.EditorApplication.isPlaying ? "ok" : "no panel";
 '@
@@ -3009,6 +3011,8 @@ return UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Toggle>(
         $c = Invoke-Cli (@('cliext.uitk', 'click', '--selector', '#start') + $D + @('--format', 'json'))
         Expect ($c.exit -eq 0 -and $c.json.clicked -match 'Button#start$') "click: exit $($c.exit): $(Short ($c.stdout + $c.stderr))"
         Expect ((Get-UiStatus) -eq 'clicked 1') "after one click the label reads '$(Get-UiStatus)', not 'clicked 1'"
+        $mc = Invoke-Cli (@('cliext.uitk', 'click', '--selector', '#tile') + $D + @('--format', 'json'))
+        Expect ($mc.exit -eq 0 -and (Get-UiStatus) -eq 'tile left') "click on a VisualElement whose ClickEvent callback wants the left button: exit $($mc.exit), the label reads '$(Get-UiStatus)', not 'tile left'"
         $v = Invoke-Cli (@('cliext.uitk', 'set_value', '--selector', '#sound', '--value', 'false') + $D + @('--format', 'json'))
         Expect ($v.exit -eq 0 -and $v.json.before -eq 'true' -and $v.json.value -eq 'false') "set_value Toggle: exit $($v.exit): $(Short ($v.stdout + $v.stderr))"
         Expect ((Get-UiStatus) -eq 'sound False') "the Toggle's change event didn't run: the label reads '$(Get-UiStatus)'"
@@ -3065,7 +3069,7 @@ return UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Toggle>(
     }
     $mode = Invoke-Cli @('script', 'eval', '--file', (Write-WorkFile 'ui-mode2.cs' 'var a = UnityEngine.SceneManagement.SceneManager.GetActiveScene(); return (UnityEditor.EditorApplication.isPlaying ? "playing" : "edit") + "|" + a.isDirty + "|" + (UnityEngine.GameObject.Find("CliTestUI") == null);'), '--format', 'json')
     Expect ("$($mode.stdout)" -match 'edit\|False\|True') "after Play mode: $(Short $mode.stdout)"
-    "tree and query; click ran the handler; Toggle, Slider, DropdownField, TextField and Label set and read back; $($seen.Count + 2) failures with the fix; back in Edit mode, scene clean"
+    "tree and query; click ran the handler and a left-button ClickEvent callback; Toggle, Slider, DropdownField, TextField and Label set and read back; $($seen.Count + 2) failures with the fix; back in Edit mode, scene clean"
 }
 
 # --- cliext.cinemachine -----------------------------------------------------------------------------------------------
@@ -3284,6 +3288,45 @@ Add-Check 'cm.play-mode' $cmRow 'in Play mode, cameras made with create go live 
     $mode = Invoke-Cli @('script', 'eval', '--file', (Write-WorkFile 'cm-mode.cs' 'var a = UnityEngine.SceneManagement.SceneManager.GetActiveScene(); return (UnityEditor.EditorApplication.isPlaying ? "playing" : "edit") + "|" + a.isDirty + "|" + (UnityEngine.GameObject.Find("CliTestPlayA") == null);'), '--format', 'json')
     Expect ("$($mode.stdout)" -match 'edit\|False\|True') "after Play mode: $(Short $mode.stdout)"
     "live CliTestPlayA, then blending to CliTestPlayB (weight $($brain2.blending.weight), Linear 30s); back in Edit mode, scene clean"
+}
+
+# --- cliext.urp -------------------------------------------------------------------------------------------------------
+
+# A scratch Universal Renderer Data in the scratch folder: the project's own renderers are only read.
+$urpRow = 'cliext.urp'
+
+Add-Check 'urp.renderer-features' $urpRow 'cliext.urp renderer_features lists the default renderer''s features and the classes that exist; add_renderer_feature, set_renderer_feature and remove_renderer_feature change a scratch renderer (fields, active, name) and list shows each change; an unknown class, field or feature exits 13 or 2 with what exists and changes nothing' {
+    $d = Invoke-Cli @('cliext.urp', 'renderer_features', '--format', 'json')
+    Expect ($d.exit -eq 0 -and $d.json.renderer -match '\.asset$' -and @($d.json.available) -contains 'UnityEngine.Rendering.Universal.FullScreenPassRendererFeature') "default renderer: exit $($d.exit): $(Short ($d.stdout + $d.stderr))"
+    $path = "$scratchRel/CliTestRenderer.asset"
+    $mk = Invoke-Cli @('script', 'eval', '--file', (Write-WorkFile 'urp-renderer.cs' ('if (!UnityEditor.AssetDatabase.IsValidFolder("Assets/_CliextTests")) UnityEditor.AssetDatabase.CreateFolder("Assets", "_CliextTests"); if (!UnityEditor.AssetDatabase.IsValidFolder("Assets/_CliextTests/CliTest")) UnityEditor.AssetDatabase.CreateFolder("Assets/_CliextTests", "CliTest"); UnityEditor.AssetDatabase.CreateAsset(UnityEngine.ScriptableObject.CreateInstance<UnityEngine.Rendering.Universal.UniversalRendererData>(), "' + $path + '"); return "ok";')), '--format', 'json')
+    Expect ($mk.exit -eq 0) "scratch renderer: $(Short ($mk.stdout + $mk.stderr))"
+    try {
+        $RArgs = @('--renderer', $path, '--format', 'json')
+        $a = Invoke-Cli (@('cliext.urp', 'add_renderer_feature', '--type', 'FullScreenPassRendererFeature', '--name', 'Outline', '--set', 'passIndex=1;injectionPoint=BeforeRenderingPostProcessing') + $RArgs)
+        Expect ($a.exit -eq 0 -and $a.json.added.name -eq 'Outline' -and $a.json.added.fields.passIndex -eq '1' -and $a.json.added.active -eq $true) "add: exit $($a.exit): $(Short ($a.stdout + $a.stderr) 300)"
+        $s = Invoke-Cli (@('cliext.urp', 'set_renderer_feature', '--feature', 'Outline', '--set', 'passIndex=0', '--active', 'false', '--name', 'Glow') + $RArgs)
+        Expect ($s.exit -eq 0 -and $s.json.feature.name -eq 'Glow' -and $s.json.feature.active -eq $false -and $s.json.feature.fields.passIndex -eq '0') "set: exit $($s.exit): $(Short ($s.stdout + $s.stderr) 300)"
+        $l = Invoke-Cli (@('cliext.urp', 'renderer_features') + $RArgs)
+        Expect ($l.exit -eq 0 -and @($l.json.features).Count -eq 1 -and $l.json.features[0].name -eq 'Glow') "list after set: $(Short $l.stdout 300)"
+        $cases = @(
+            @(@('add_renderer_feature', '--type', 'FullScreenPass'), "No ScriptableRendererFeature class 'FullScreenPass'.*Did you mean: .*FullScreenPassRendererFeature", 13, 'add of an unknown class'),
+            @(@('add_renderer_feature', '--type', 'FullScreenPassRendererFeature', '--set', 'nope=1'), "no serialized field 'nope'.*passIndex", 6, 'add with an unknown field'),
+            @(@('set_renderer_feature', '--feature', 'Outline', '--active', 'true'), "has no feature 'Outline'.*0 Glow", 13, 'set of an unknown feature'),
+            @(@('set_renderer_feature', '--feature', 'Glow'), 'Nothing to change', 2, 'set with nothing to change')
+        )
+        foreach ($c in $cases) {
+            $r = Invoke-Cli (@('cliext.urp') + $c[0] + $RArgs)
+            Expect ($r.exit -eq $c[2] -and ($r.stdout + $r.stderr) -match $c[1]) "$($c[3]): exit $($r.exit) (wanted $($c[2])): $(Short ($r.stdout + $r.stderr) 300)"
+        }
+        $l = Invoke-Cli (@('cliext.urp', 'renderer_features') + $RArgs)
+        Expect (@($l.json.features).Count -eq 1) "a failed call changed the renderer: $(Short $l.stdout 300)"
+        $x = Invoke-Cli (@('cliext.urp', 'remove_renderer_feature', '--feature', '0') + $RArgs)
+        Expect ($x.exit -eq 0 -and $x.json.removed -eq 'Glow' -and $x.json.remaining -eq 0) "remove: exit $($x.exit): $(Short ($x.stdout + $x.stderr))"
+        "default renderer $($d.json.renderer) with $(@($d.json.features).Count) feature(s); add, set, list and remove on a scratch renderer; $($cases.Count) failures with what exists"
+    } finally {
+        [void](Invoke-Cli @('script', 'eval', '--file', (Write-WorkFile 'urp-clean.cs' ('UnityEditor.AssetDatabase.DeleteAsset("' + $path + '"); return "ok";')), '--format', 'json'))
+    }
 }
 
 # --- cliext.splines ---------------------------------------------------------------------------------------------------

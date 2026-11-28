@@ -71,11 +71,30 @@ namespace UnityCLIExtensions
             try { args = cmd.Arguments; } catch { }
             Write(new FailureLogEntry
             {
-                command = CommandFromStack(new StackTrace(1, false)),
+                command = CommandOf(new StackTrace(1, false)),
                 parameters = ParameterNames(args),
                 message = message,
                 frames = PackageFrames(new StackTrace(1, false)),
             });
+        }
+
+        // The command a Track call named, for failures reported after an await (it flows into the awaited helpers).
+        private static readonly System.Threading.AsyncLocal<string> s_Tracked = new System.Threading.AsyncLocal<string>();
+
+        /// <summary>
+        /// Remembers which command is running. Call it at the start of a command that fails from an async helper: after an
+        /// await the command's own method is no longer on the stack.
+        /// </summary>
+        public static void Track(this CommandContext cmd)
+        {
+            string name = CommandFromStack(new StackTrace(1, false));
+            if (!string.IsNullOrEmpty(name)) s_Tracked.Value = name;
+        }
+
+        private static string CommandOf(StackTrace trace)
+        {
+            string name = CommandFromStack(trace);
+            return !string.IsNullOrEmpty(name) ? name : s_Tracked.Value ?? "";
         }
 
         // An exception that escaped a cliext command reaches Unity's log through Pipeline's executor.

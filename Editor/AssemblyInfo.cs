@@ -12,5 +12,8 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("UnityCLIExtensions.AINavigation")]
 // So do the Addressables commands.
 [assembly: InternalsVisibleTo("UnityCLIExtensions.Addressables")]
+// So do the URP commands (and they set renderer feature fields with the animator's field helper).
+[assembly: InternalsVisibleTo("UnityCLIExtensions.URP")]
+[assembly: InternalsVisibleTo("UnityCLIExtensions.URP.Tests")]
 // The Timeline tests check the shared clip-reference errors.
 [assembly: InternalsVisibleTo("UnityCLIExtensions.Timeline.Tests")]

@@ -898,7 +898,11 @@ namespace UnityCLIExtensions.UIToolkit
                 WarnIfAmbiguous(cmd, selector, match, "clicked");
                 using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = target; target.SendEvent(submit); }
                 if (target.panel != null)
-                    using (var click = ClickEvent.GetPooled()) { click.target = target; target.SendEvent(click); }
+                {
+                    // A left-button click at the element's centre, so handlers that check e.button == 0 run too.
+                    var mouseUp = new Event { type = EventType.MouseUp, button = 0, clickCount = 1, mousePosition = target.worldBound.center };
+                    using (var click = ClickEvent.GetPooled(mouseUp)) { click.target = target; target.SendEvent(click); }
+                }
                 bool removed = target.panel == null;
                 cmd.Result.Write(new { clicked = path, matches = match.Count, removedByHandler = removed ? true : (bool?)null });
                 return ExitCode.Success;

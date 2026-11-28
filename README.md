@@ -46,6 +46,7 @@ This package works in three layers:
 - [Import settings and presets](#import-settings-and-presets)
 - [Animation import, clips and avatar masks](#animation-import-clips-and-avatar-masks)
 - [Physics, NavMesh and quality settings](#physics-navmesh-and-quality-settings)
+- [URP renderer features](#urp-renderer-features)
 - [Agent files: the skills and CLAUDE.md](#agent-files-the-skills-and-claudemd)
 - [Field notes and the field report](#field-notes-and-the-field-report)
 - [Reporting a problem](#reporting-a-problem)
@@ -348,7 +349,8 @@ slow). Exit 124.
 ```
 unity command cliext.eval run --file Snippets/show-item.cs --vars "item=FrostCandle;mode=fusion"
 ```
-Values are inserted as they are (quote them in the C#: `"{{item}}"`). A placeholder left unfilled is an error, so a
+Values are inserted as they are (quote them in the C#: `"{{item}}"`). Pairs are separated by `;` or new lines; with
+neither, by commas, and then a piece with no `=` belongs to the value before it (`--vars "calls=A,B,C"` is one value). A placeholder left unfilled is an error, so a
 typo can't run with a blank in it. `--print true` returns the filled code without running it; `--internals true` and
 `--timeout` work as on `script eval`. Pairs are separated by `;` (or `,` when there is no `;`).
 
@@ -749,6 +751,8 @@ once when one is null, and returns `styleSheets`, `relinked` and `warnings`.
   whether it is hidden or disabled.
 - `query --selector "#menu > Button"`: the matching elements with their paths.
 - `click --selector "#start"`: clicks a button the way a navigation submit does, so its `clicked` handlers run once.
+  It also sends a left-button ClickEvent at the element's centre, so a `ClickEvent` callback on any element runs, also one
+  that checks `e.button == 0`.
 - `set_value --selector "#volume" --value 0.5`: sets a field's value (TextField, Toggle, Slider, DropdownField, ...;
   its change event fires) or a label's text.
 - `click` and `set_value` act on the first match and return `matches`; when the selector matches more than one, they
@@ -884,6 +888,21 @@ Pipeline's `settings.*` commands read and set the basics (gravity, tags and laye
   or `set --platform Android --default Low`.
 - `cliext.quality graphics [--platform Android] [--set "Vulkan;OpenGLES3" | --auto true]`: a platform's graphics
   APIs, the default render pipeline, and each quality level's pipeline override.
+
+## URP renderer features
+With URP in the project, `cliext.urp` changes a renderer's features the way the renderer's Inspector does: each feature
+is a sub-asset of the renderer, listed in `m_RendererFeatures` with its local id in `m_RendererFeatureMap`.
+`--renderer` takes a renderer asset (Universal Renderer Data) or a URP asset (its default renderer), by path or GUID;
+left out, it is the active URP asset's default renderer.
+
+- `cliext.urp renderer_features`: the features in order (index, name, type, active, serialized fields) and
+  `available`, the feature classes that can be added.
+- `cliext.urp add_renderer_feature --type FullScreenPassRendererFeature [--name Outline]
+  [--set "passMaterial=Assets/Art/Outline.mat;injectionPoint=BeforeRenderingPostProcessing"] [--active false]`: adds one
+  and saves. An asset field takes a path, an enum its name. An unknown class exits 13 with the ones that exist, an unknown
+  field exits 6 with the fields the feature has; either adds nothing. A name already taken gets a number.
+- `cliext.urp set_renderer_feature --feature Outline [--set ...] [--active true|false] [--name Glow]` and
+  `remove_renderer_feature --feature Outline` (a name or index; a missing-script entry by its index).
 
 ## Agent files: the skills and CLAUDE.md
 The package ships Claude Code skills in `Skills~/`:
@@ -1071,6 +1090,7 @@ All under `unity command --project-path <project>`:
 | `cliext.animator inspect` / `validate` / `edit --path <controller>` | Read, check and edit an AnimatorController. |
 | `cliext.animator live` / `drive --object <GameObject>` | An Animator's live state, and driving it (Play mode). |
 | `cliext.cinemachine list` / `create` / `set` / `blend` | Cinemachine cameras, the live camera and blends. |
+| `cliext.urp renderer_features` / `add_renderer_feature` / `set_renderer_feature` / `remove_renderer_feature` | A URP renderer's features, with their field values. |
 | `cliext.timeline inspect` / `edit` / `bind` / `director [--read objs] [--keep-pose true]` | Timeline clips, tracks, markers, bindings and scrubbing (Edit-mode scrubs put the bound objects back; the active clip per track). |
 | `cliext.uitk inspect` / `edit --path <uxml or uss>` | Read and edit UXML and USS, checked by the importer. |
 | `cliext.uitk tree` / `query` / `click` / `set_value` | The live visual tree, clicking and setting values (`matches`, and a warning for an ambiguous selector). |

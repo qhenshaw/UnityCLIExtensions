@@ -110,6 +110,7 @@ scripts named below are in `{{cliext-tools}}` (`cliext-wait.ps1`, `cliext-run.ps
 | `cliext.timeline` | `inspect`, `edit` (clips, timing, markers, tracks), `bind`, `director` (scrub, play) |
 | `cliext.cinemachine` | `list` (live camera, blends), `create`, `set` (targets, `--rig follow/orbital/thirdperson/lookat/fixed`), `blend` |
 | `cliext.uitk` | UXML/USS `inspect`/`edit`; live `tree`, `query`, `click`, `set_value` |
+| `cliext.urp` | a URP renderer's features: `renderer_features`, `add_renderer_feature --type <class> --set "field=value;..."`, `set_renderer_feature`, `remove_renderer_feature` |
 | `cliext.splines` | `list`, `inspect`, `create`, `edit` knots, `sample` (`--count N`: open includes both ends, closed gives t = k/N) |
 | `cliext.addressables` | `status`, `init`, `entries`, `edit`, `build`, `analyze` |
 | `cliext.import`, `cliext.presets` | import settings across folders; default presets per folder and an `audit` |

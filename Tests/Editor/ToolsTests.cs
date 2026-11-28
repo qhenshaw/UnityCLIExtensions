@@ -78,6 +78,8 @@ namespace UnityCLIExtensions.Tests
             Assert.AreEqual("x,y", TemplatedEval.ParseVars("list=x,y;n=1")["list"], "With a ';' present, commas stay in values.");
             Assert.AreEqual(2, TemplatedEval.ParseVars("a=1,b=2").Count);
             Assert.Throws<ArgumentException>(() => TemplatedEval.ParseVars("nokey"));
+            Assert.AreEqual("A,B,C", TemplatedEval.ParseVars("calls=A,B,C")["calls"], "A piece with no '=' continues the value before it.");
+            Assert.AreEqual("A,B", TemplatedEval.ParseVars("calls=A,B,n=2")["calls"]);
         }
     }
 

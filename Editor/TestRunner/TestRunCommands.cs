@@ -30,6 +30,7 @@ namespace UnityCLIExtensions.TestRunner
             [CliArg("wait", "Wait for the result (Edit Mode only; a Play Mode run returns at once)")] bool wait = true,
             [CliArg("timeout", "Seconds to wait for an Edit Mode result")] double timeoutInSeconds = 600)
         {
+            cmd.Track();
             TestMode testMode;
             switch ((mode ?? "").Trim().ToLowerInvariant())
             {
@@ -81,6 +82,7 @@ namespace UnityCLIExtensions.TestRunner
             [CliArg("wait", "Wait for the run to finish")] bool wait = false,
             [CliArg("timeout", "Seconds to wait")] double timeoutInSeconds = 600)
         {
+            cmd.Track();
             if (string.IsNullOrWhiteSpace(runId)) runId = TestRuns.LatestRunId;
             if (string.IsNullOrWhiteSpace(runId)) { cmd.Fail("No run has been started with cliext.test run."); return ExitCode.NotFound; }
             if (wait) return await WaitFor(cmd, runId, timeoutInSeconds);

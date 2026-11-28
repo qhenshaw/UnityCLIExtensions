@@ -1,0 +1,34 @@
+{
+    "name": "UnityCLIExtensions.URP.Tests",
+    "rootNamespace": "UnityCLIExtensions.URP.Tests",
+    "references": [
+        "UnityCLIExtensions.URP",
+        "UnityCLIExtensions.Editor",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "CLIEXT_URP"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.render-pipelines.universal",
+            "expression": "14.0.0",
+            "define": "CLIEXT_URP"
+        }
+    ],
+    "noEngineReferences": false
+}

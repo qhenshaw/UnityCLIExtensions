@@ -176,11 +176,17 @@ public static class CliextFieldReport
         return c.IsError;
     }
 
+    static readonly Regex ShellOwnError = new Regex(@"is not a valid regular expression|ParserError|ParseException|Unexpected token .* in expression|CommandNotFoundException|syntax error near unexpected token");
+
     static string CauseOf(Call c)
     {
         string text = c.Result;
         if (Regex.IsMatch(text, @"denied by the Claude Code auto mode classifier|Permission for this action was denied")) return "permission";
         if (Regex.IsMatch(text, @"hook error|Blocked:")) return "hook";
+        // The user said no to the call: nothing ran, so it is no command's failure.
+        if (Regex.IsMatch(text, @"The user doesn't want to proceed with this tool use|tool use was rejected")) return "other";
+        // PowerShell failing on its own syntax (a bad -Pattern regex, a parse error) around a unity command.
+        if (ShellOwnError.IsMatch(text.Length > 600 ? text.Substring(0, 600) : text)) return "shell";
         if (!ExitFailed(c)) return EmbeddedCause(c.Summary, Embedded(c)[0]);
         if (Regex.IsMatch(c.Summary, @"\bunity(\.exe)?\s+(command|cmd)\b[^;&|\n]*\bcliext")) return "cliext";
         if (ShellUnityRx.IsMatch(c.Summary)) return "pipeline";

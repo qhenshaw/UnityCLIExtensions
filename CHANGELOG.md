@@ -1,6 +1,16 @@
 # Changelog
 All notable changes to Unity CLI Extensions. Versions are git tags: install one with `https://github.com/qhenshaw/UnityCLIExtensions.git#<version>`.
 
+## 0.34.0
+Fixes from the second field report (the same game project, on 0.33.0), and a command it was missing. 223 EditMode tests pass, and the 42 `cliext-clitest.ps1` checks of the changed groups (uitk, urp, failures, sg, test, xcut, env) pass.
+- New `cliext.urp` group (with URP 14 or later): `renderer_features` lists a renderer's features (index, name, type, active, serialized fields) and the classes that can be added; `add_renderer_feature --type <class> [--name] [--set "field=value;..."] [--active false]` adds one as the renderer's Inspector does (a sub-asset in `m_RendererFeatures` and `m_RendererFeatureMap`); `set_renderer_feature` changes its fields, active state or name; `remove_renderer_feature` takes it off. `--renderer` defaults to the active URP asset's default renderer.
+- `cliext.uitk click` sends its ClickEvent as a left-button click at the element's centre. The event had no button, so a `ClickEvent` callback that checks `e.button == 0` never ran.
+- `cliext.eval run` and `cliext.playmode wait_until`: in `--vars` split by commas, a piece with no `=` belongs to the value before it, so `calls=A,B,C` is one value. It had failed with "'B' isn't key=value".
+- A failed `cliext.test run` or `result` names its command in the failure log. Failures reported after the run's await had an empty command.
+- `cliext.shadergraph edit --help` says `add_property` also adds keywords (type, definition, scope, entries). An agent reading the op list had concluded there was no keyword op.
+- `cliext-field-report.ps1`: a call the user rejected counts as `other`, and PowerShell's own errors (a bad `Select-String` pattern, a parse error) as `shell`, not as cliext failures.
+- `cliext-clitest.ps1`: new check `urp.renderer-features`; `uitk.play-mode` clicks a VisualElement whose ClickEvent callback wants the left button.
+
 ## 0.33.0
 Fixes from the first field report (a new game project on 0.32.1). 220 EditMode tests pass, and the 56 `cliext-clitest.ps1` checks of the changed groups (compile, failures, sg, anim, uitk, xcut, env) pass.
 - `cliext-clitest.ps1`: new check `failures.field-report-attribution`; `env.skill-pipeline-names` looks for the 0.32.1 save rule's wording.

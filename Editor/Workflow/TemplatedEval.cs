@@ -32,18 +32,23 @@ namespace UnityCLIExtensions
         private static readonly Regex s_Placeholder = new Regex(@"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}", RegexOptions.Compiled);
 
         /// <summary>
-        /// Parses <c>key=value</c> pairs separated by <c>;</c> or new lines (or by <c>,</c> when there is no <c>;</c>).
+        /// Parses <c>key=value</c> pairs separated by <c>;</c> or new lines (or by <c>,</c> when there is no <c>;</c>;
+        /// then a piece with no <c>=</c> belongs to the value before it, so <c>calls=A,B</c> is one value).
         /// </summary>
         public static Dictionary<string, string> ParseVars(string vars)
         {
             var result = new Dictionary<string, string>(StringComparer.Ordinal);
             if (string.IsNullOrWhiteSpace(vars)) return result;
             char[] separators = vars.Contains(";") || vars.Contains("\n") ? new[] { ';', '\n' } : new[] { ',' };
+            string last = null;
             foreach (string pair in vars.Split(separators, StringSplitOptions.RemoveEmptyEntries))
             {
                 int eq = pair.IndexOf('=');
+                // "calls=A,B,C": with commas as separators, a piece with no '=' continues the value before it.
+                if (eq < 0 && separators[0] == ',' && last != null) { result[last] += "," + pair.Trim('\r'); continue; }
                 if (eq <= 0) throw new ArgumentException($"'{pair.Trim()}' isn't key=value.");
-                result[pair.Substring(0, eq).Trim()] = pair.Substring(eq + 1).Trim('\r');
+                last = pair.Substring(0, eq).Trim();
+                result[last] = pair.Substring(eq + 1).Trim('\r');
             }
             return result;
         }

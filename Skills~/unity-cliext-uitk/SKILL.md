@@ -89,7 +89,8 @@ tree lacks; `cliext.uitk tree --document <GameObject> --depth 3` shows the live 
 - `query` and `tree` also work in Edit mode on documents with a live panel, before any game script ran: an Edit-mode
   read is not proof of Play-mode behaviour.
 - `click` and `set_value` act on the first match only (documents in GameObject-name order); select by `#name`.
-- `click` sends a navigation submit and a `ClickEvent`. Button `clicked` handlers and `ClickEvent` callbacks run;
+- `click` sends a navigation submit and a left-button `ClickEvent` at the element's centre. Button `clicked` handlers
+  and `ClickEvent` callbacks run (also ones that check `e.button == 0`);
   handlers on pointer or mouse events don't. It refuses disabled and hidden (`display: none`, `visibility: hidden`)
   elements and non-Buttons with no `ClickEvent` callback. A Label inside a Button clicks the Button.
 - `--document` is the UIDocument's GameObject name. A UIDocument on an inactive GameObject isn't found ("No active
