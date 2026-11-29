@@ -100,7 +100,7 @@ scripts named below are in `{{cliext-tools}}` (`cliext-wait.ps1`, `cliext-run.ps
 | `cliext.wait`, `cliext.compile`, `cliext.edits` | idle waits, compiles with errors as data, edit batches |
 | `cliext.test` | `affected`, `run`, `result`: runs whose result is their own; an empty filter fails; a Play Mode run clears the project's Play Mode start scene for the run (`startSceneCleared`) and puts it back. A Play Mode run still `started` (never `running`) means the Test Runner never began: don't wait it out again |
 | `cliext.eval`, `cliext.playmode` | snippets with `{{placeholders}}`; `wait_until` a game state; `time_scale`; fast Play mode, `check_statics` |
-| `cliext.dialogs`, `cliext.watchdog`, `cliext.failures` | the dialog journal, a scan for blocking dialog calls, the out-of-process watchdog; the local log of failed cliext commands (`log`, `summary`, `clear`), `note` to record a field note, `report` for a bug report zip |
+| `cliext.dialogs`, `cliext.watchdog`, `cliext.failures` | the dialog journal, a scan for blocking dialog calls, the out-of-process watchdog; the local log of failed cliext commands (`log`, `summary`, `clear`), `note` to record a field note, `report` for a bug report zip (`--since-last true`: only what is new since the last one) |
 | `cliext.asset`, `cliext.diff` | `uses` / `used_by` dependencies; snapshot and compare scenes and prefabs |
 | `cliext.vfx` | VFX Graph: `types`, `inspect`, `create`, `edit` (contexts, blocks, operators, parameters, links), `check` |
 | `cliext.shadergraph` | Shader Graph: `types`, `inspect`, `create`, `edit`; every edit returns HLSL and node errors |

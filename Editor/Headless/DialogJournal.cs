@@ -46,9 +46,11 @@ namespace UnityCLIExtensions
                 string line = JsonUtility.ToJson(entry) + "\n";
                 lock (s_Gate)
                 {
-                    using var stream = new FileStream(CliExtPaths.JournalFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
-                    using var writer = new StreamWriter(stream);
-                    writer.Write(line);
+                    using (var stream = new FileStream(CliExtPaths.JournalFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                    using (var writer = new StreamWriter(stream))
+                        writer.Write(line);
+                    // The watchdog appends here too, out of process; the Editor's writes keep the file in size.
+                    JsonLines.TrimIfLarge(CliExtPaths.JournalFile);
                 }
                 Written?.Invoke(entry);
             }

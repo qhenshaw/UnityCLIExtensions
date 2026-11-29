@@ -609,6 +609,61 @@ Add-Check 'failures.report-zip' 'cliext.dialogs, cliext.watchdog, cliext.failure
     finally { Remove-Item $out, $unz -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+Add-Check 'failures.report-since-last' 'cliext.dialogs, cliext.watchdog, cliext.failures' 'cliext-report.ps1 -SinceLast leaves out the entries before the last report and records when it ran; a bad -Since exits 2, and the command refuses --since with --since-last (notes and last-report.txt restored)' {
+    Invoke-WithNotesRestored {
+        param($notesFile)
+        $lastFile = Join-Path (Split-Path $notesFile) 'last-report.txt'
+        $hadLast = Test-Path -LiteralPath $lastFile
+        $lastBefore = $(if ($hadLast) { [IO.File]::ReadAllText($lastFile) } else { $null })
+        $out = Join-Path $work 'report-since'
+        $unz = Join-Path $work 'report-since-unzipped'
+        try {
+            # An old note (before the window) written straight to the file, then the last report's time, then a new note.
+            $old = 'clitest-old-' + [Guid]::NewGuid().ToString('N')
+            [IO.File]::AppendAllText($notesFile, "{`"time`":`"2020-01-01T00:00:00.0000000Z`",`"kind`":`"docs`",`"command`":`"`",`"what`":`"$old`"}`n")
+            $t0 = [DateTime]::UtcNow
+            [IO.File]::WriteAllText($lastFile, $t0.ToString('o'))
+            $new = 'clitest-new-' + [Guid]::NewGuid().ToString('N')
+            $n = Invoke-Cli @('cliext.failures', 'note', '--kind', 'docs', '--what', $new, '--format', 'json')
+            Expect ($n.exit -eq 0) "note: exit $($n.exit): $(Short ($n.stdout + $n.stderr))"
+
+            $script = Join-Path $tools 'cliext-report.ps1'
+            $ErrorActionPreference = 'Continue'
+            $log = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Project $projectPath -SinceLast -NoEditor -NoExplorer -Out $out 2>&1 | Out-String
+            $exit = $LASTEXITCODE
+            $badLog = & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Project $projectPath -Since 'yesterday-ish' -NoEditor -NoExplorer -Out $out 2>&1 | Out-String
+            $badExit = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            Expect ($exit -eq 0) "exit $exit`: $(Short $log)"
+            Expect ($badExit -eq 2) "-Since 'yesterday-ish': exit $badExit, expected 2"
+            $zip = Get-ChildItem $out -Filter 'cliext-report-*.zip' | Select-Object -First 1
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, $unz)
+            $notesIn = [IO.File]::ReadAllText((Join-Path $unz 'state\field-notes.jsonl'))
+            Expect ($notesIn -match $new -and $notesIn -notmatch $old) "field-notes.jsonl in the zip: new note there $($notesIn -match $new), old note left out $($notesIn -notmatch $old)"
+            $v = [IO.File]::ReadAllText((Join-Path $unz 'versions.json')) | ConvertFrom-Json
+            $vs = [DateTime]::Parse("$($v.since)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)
+            Expect ([math]::Abs(($vs - $t0).TotalSeconds) -lt 1 -and $null -eq $v.days) "versions.json since '$($v.since)' days '$($v.days)', expected since $($t0.ToString('o'))"
+            $readme = [IO.File]::ReadAllText((Join-Path $unz 'README.txt'))
+            Expect ($readme -match 'covering everything since ') "README.txt doesn't give the window: $(Short $readme)"
+            $fr = [IO.File]::ReadAllText((Join-Path $unz 'field-report\field-report.json')) | ConvertFrom-Json
+            Expect ($null -eq $fr.days) "field-report.json days '$($fr.days)', expected none with -Since"
+            $written = [DateTime]::Parse([IO.File]::ReadAllText($lastFile).Trim(), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)
+            Expect ($written -gt $t0) "last-report.txt is $($written.ToString('o')), not after $($t0.ToString('o'))"
+
+            $both = Invoke-Cli @('cliext.failures', 'report', '--since-last', 'true', '--since', '2026-01-01T00:00:00Z', '--open-folder', 'false', '--format', 'json')
+            Expect ($both.exit -eq 2) "--since with --since-last: exit $($both.exit), expected 2"
+            $badCmd = Invoke-Cli @('cliext.failures', 'report', '--since', 'soon', '--open-folder', 'false', '--format', 'json')
+            Expect ($badCmd.exit -eq 2) "--since soon: exit $($badCmd.exit), expected 2"
+            "the zip kept the new note and left out the 2020 one; since = the last report; last-report.txt moved on; bad -Since exit 2; --since with --since-last exit 2"
+        }
+        finally {
+            Remove-Item $out, $unz -Recurse -Force -ErrorAction SilentlyContinue
+            if ($hadLast) { [IO.File]::WriteAllText($lastFile, $lastBefore) } else { Remove-Item -LiteralPath $lastFile -Force -ErrorAction SilentlyContinue }
+        }
+    }
+}
+
 Add-Check 'failures.report-command' 'cliext.dialogs, cliext.watchdog, cliext.failures' 'cliext.failures report starts the report script out of process and the zip appears at the path it returns (deleted after)' {
     $r = Invoke-Cli @('cliext.failures', 'report', '--days', '1', '--open-folder', 'false', '--format', 'json')
     Expect ($r.exit -eq 0 -and $r.json.started -and "$($r.json.zip)" -like '*CLIExtensionsReports*cliext-report-*.zip') "exit $($r.exit): $(Short ($r.stdout + $r.stderr))"

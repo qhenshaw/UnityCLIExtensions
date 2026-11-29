@@ -227,7 +227,29 @@ namespace UnityCLIExtensions.TestRunner
             s_Recorder.pending = null;
             Save(record);
             File.WriteAllText(CurrentFile, runId);
+            PruneRecords(KeepRecords);
             return Load(runId) ?? record;
+        }
+
+        /// <summary>How many run records <see cref="PruneRecords"/> keeps.</summary>
+        public const int KeepRecords = 100;
+
+        /// <summary>Deletes all but the newest <paramref name="keep"/> run records (the latest run's is always kept). Returns how many it deleted.</summary>
+        public static int PruneRecords(int keep)
+        {
+            try
+            {
+                string latest = LatestRunId;
+                var old = new DirectoryInfo(Folder).GetFiles("*.json")
+                    .OrderByDescending(f => f.LastWriteTimeUtc)
+                    .Skip(Math.Max(1, keep))
+                    .Where(f => Path.GetFileNameWithoutExtension(f.Name) != latest)
+                    .ToList();
+                foreach (var f in old) f.Delete();
+                return old.Count;
+            }
+            catch (IOException) { return 0; }
+            catch (UnauthorizedAccessException) { return 0; }
         }
 
         // ---------------------------------------------------------------------------------------------------------

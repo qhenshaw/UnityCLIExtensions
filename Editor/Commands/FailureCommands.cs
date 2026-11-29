@@ -226,12 +226,16 @@ namespace UnityCLIExtensions
                                 "<project>/CLIExtensionsReports/cliext-report-<time>.zip, which appears when the script finishes (usually under a minute). " +
                                 "The zip holds the failure log, the field notes, the dialog journal, the watchdog status, versions, the manifest, the installed skills' stamps, " +
                                 "the CLAUDE.md block, the end of Editor.log and excerpts of the agent transcripts around each note and failure. Nothing is uploaded. " +
-                                "Tools > CLI Extensions > Create Bug Report does the same. Exit 0 when started; --days below 1 exits 2; " +
-                                "a missing script, a non-Windows Editor or a script that can't start exits 6.",
+                                "--since-last true covers only what happened since this project's last report (the first one falls back to --days); " +
+                                "--since takes an exact start. Nothing is deleted: earlier entries are left out of the zip. " +
+                                "Tools > CLI Extensions > Create Bug Report does the same with --since-last. Exit 0 when started; --days below 1, " +
+                                "a --since that isn't a time, or --since with --since-last exits 2; a missing script, a non-Windows Editor or a script that can't start exits 6.",
             Name = "report", Tags = new[] { "editor", "cliext", "observability" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode Report(
             CommandContext cmd,
             [CliArg("days", "How many days of transcripts, failures and notes to include")] int days = 14,
+            [CliArg("since-last", "Include only what happened since this project's last report")] bool sinceLast = false,
+            [CliArg("since", "Include only what happened from this time on (ISO 8601, e.g. 2026-11-29T08:00:00Z)")] string since = null,
             [CliArg("open-folder", "Open Explorer at the zip when it is done")] bool openFolder = true)
         {
             if (days < 1)
@@ -239,13 +243,29 @@ namespace UnityCLIExtensions
                 cmd.Fail($"--days {days}: give 1 or more.");
                 return ExitCode.InvalidUsage;
             }
-            string error = BugReport.Launch(days, openFolder, out string zip);
+            if (!TryParseSince(cmd, since, out DateTime? sinceUtc)) return ExitCode.InvalidUsage;
+            if (sinceUtc.HasValue && sinceLast)
+            {
+                cmd.Fail("Pass --since or --since-last, not both.");
+                return ExitCode.InvalidUsage;
+            }
+            DateTime? last = BugReport.LastReportUtc;
+            string error = BugReport.Launch(days, openFolder, out string zip, sinceLast, sinceUtc);
             if (error != null)
             {
                 cmd.Fail(error);
                 return ExitCode.Failed;
             }
-            cmd.Result.Write(new { started = true, zip, note = "The script runs out of process; the zip is complete when this file exists." });
+            DateTime? from = sinceUtc ?? (sinceLast ? last : null);
+            cmd.Result.Write(new
+            {
+                started = true,
+                zip,
+                since = from.HasValue ? from.Value.ToString("o") : null,
+                days = from.HasValue ? (int?)null : days,
+                note = "The script runs out of process; the zip is complete when this file exists." +
+                       (sinceLast && !last.HasValue ? $" No earlier report in this project, so it covers the last {days} days." : "")
+            });
             return ExitCode.Success;
         }
 

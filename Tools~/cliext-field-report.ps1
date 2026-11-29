@@ -4,7 +4,7 @@ Field report for Unity CLI Extensions: what agents met in real use of the packag
 transcripts, its failure log and its field notes.
 
 .DESCRIPTION
-Reads, for the last -Days days:
+Reads, for the last -Days days (or from -Since, an exact time):
 - the Claude Code transcripts of -Project: $env:USERPROFILE\.claude\projects\<slug>\*.jsonl and each session's
   subagents\*.jsonl (the slug is the project path with every character other than a letter or digit replaced by '-',
   so E:\Projects\MyGame is E--Projects-MyGame);
@@ -35,6 +35,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File cliext-field-report.ps1 -Pro
 param(
     [Parameter(Mandatory = $true)][string]$Project,
     [int]$Days = 14,
+    # Start the window here instead (ISO 8601, e.g. 2026-11-29T08:16:56Z): tool calls, failures and notes before it are left out.
+    [string]$Since = '',
     [string]$Out = '',
     # The Claude Code projects folder; default $env:USERPROFILE\.claude\projects.
     [string]$TranscriptRoot = '',
@@ -49,8 +51,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not (Test-Path -LiteralPath $Project -PathType Container)) { Write-Error "No project folder at '$Project'."; exit 2 }
-if ($Days -lt 1) { Write-Error "-Days $Days`: give 1 or more."; exit 2 }
+if (-not (Test-Path -LiteralPath $Project -PathType Container)) { [Console]::Error.WriteLine("No project folder at '$Project'."); exit 2 }
+if ($Days -lt 1) { [Console]::Error.WriteLine("-Days $Days`: give 1 or more."); exit 2 }
+$sinceUtc = (Get-Date).ToUniversalTime().AddDays(-$Days)
+if ($Since) {
+    $parsed = [DateTime]::MinValue
+    if (-not [DateTime]::TryParse($Since, [Globalization.CultureInfo]::InvariantCulture, ([Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal), [ref]$parsed)) {
+        [Console]::Error.WriteLine("-Since '$Since' is not a date and time: use ISO 8601, e.g. 2026-11-29T08:16:56Z."); exit 2
+    }
+    $sinceUtc = $parsed
+}
 $projectPath = (Resolve-Path -LiteralPath $Project).Path.TrimEnd('\', '/')
 if (-not $TranscriptRoot) { $TranscriptRoot = Join-Path $env:USERPROFILE '.claude\projects' }
 if (-not $Out) { $Out = Join-Path $projectPath 'Library\CLIExtensions\field-report' }
@@ -389,7 +399,7 @@ public static class CliextFieldReport
 
     static string Norm(string s) { return Regex.Replace((s ?? "").ToLowerInvariant(), @"\s+", " ").Trim(); }
 
-    public static Transcript Parse(string path, bool subagent)
+    public static Transcript Parse(string path, bool subagent, DateTime? since = null)
     {
         var t = new Transcript { Path = path, IsSubagent = subagent };
         var byId = new Dictionary<string, Call>();
@@ -431,6 +441,17 @@ public static class CliextFieldReport
                         {
                             object v = Get(input, k);
                             if (Truthy(v)) { summary = v; break; }
+                        }
+                        // A call before the window is left out; a skill it loaded still counts as loaded (index -1: before every call).
+                        if (since.HasValue && ts.HasValue && ts.Value < since.Value)
+                        {
+                            if (name == "Skill") t.Skills.Add(new KeyValuePair<int, string>(-1, Str(input, "skill") ?? ""));
+                            Match early = SkillMd.Match(Str(input, "file_path") ?? "");
+                            if (name == "Read" && early.Success) t.Skills.Add(new KeyValuePair<int, string>(-1, early.Groups[1].Value + " (Read)"));
+                            if (name == "PowerShell" || name == "Bash")
+                                foreach (Match ss in ShellSkillMd.Matches(Str(input, "command") ?? ""))
+                                    t.Skills.Add(new KeyValuePair<int, string>(-1, ss.Groups[1].Value + " (shell)"));
+                            continue;
                         }
                         Call call;
                         if (!byId.TryGetValue(id, out call))
@@ -597,12 +618,14 @@ public static class CliextFieldReport
     // ---------------------------------------------------------------------------------------------------------------
     // The report
 
-    public static string Run(string project, string transcriptRoot, string[] packageRoots, int days, string outDir,
-                             int before, int after, int excerpt, int maxFailureContexts)
+    // sinceGiven: the window starts at an exact time (-Since), so a transcript's calls before it are left out too.
+    // With -Days alone, a transcript active in the window is read whole.
+    public static string Run(string project, string transcriptRoot, string[] packageRoots, int days, DateTime sinceUtc, bool sinceGiven,
+                             string outDir, int before, int after, int excerpt, int maxFailureContexts)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         DateTime now = DateTime.UtcNow;
-        DateTime since = now.AddDays(-days);
+        DateTime since = DateTime.SpecifyKind(sinceUtc, DateTimeKind.Utc);
 
         string slug = Regex.Replace(project, "[^A-Za-z0-9]", "-");
         string dir = System.IO.Path.Combine(transcriptRoot, slug);
@@ -625,7 +648,7 @@ public static class CliextFieldReport
         foreach (var f in files)
         {
             Transcript t;
-            try { t = Parse(f.Key, f.Value); } catch (IOException) { continue; }
+            try { t = Parse(f.Key, f.Value, sinceGiven ? (DateTime?)since : null); } catch (IOException) { continue; }
             if (t.Calls.Count > 0 && (!t.End.HasValue || t.End.Value >= since)) transcripts.Add(t);
         }
         // A resumed or forked session can leave a second file holding a copy of the first's tool calls (same
@@ -843,11 +866,11 @@ public static class CliextFieldReport
                 string skill = kv.Key == "unity" ? "unity-cliext" : AreaSkill.ContainsKey(kv.Key) ? AreaSkill[kv.Key] : null;
                 if (skill == null) continue;
                 int loaded = t.Skills.Where(s => { string n = s.Value.Replace(" (Read)", "").Replace(" (shell)", ""); int colon = n.LastIndexOf(':'); if (colon >= 0) n = n.Substring(colon + 1); return n == skill; })
-                    .Select(s => s.Key).DefaultIfEmpty(-1).Min();
+                    .Select(s => s.Key).DefaultIfEmpty(int.MinValue).Min();   // -1: loaded before the window
                 int[] a;
                 if (!areaUse.TryGetValue(area, out a)) areaUse[area] = a = new int[4];
                 a[0]++;
-                if (loaded < 0) a[3]++; else if (loaded < kv.Value) a[1]++; else a[2]++;
+                if (loaded == int.MinValue) a[3]++; else if (loaded < kv.Value) a[1]++; else a[2]++;
             }
         }
 
@@ -968,7 +991,7 @@ public static class CliextFieldReport
         var report = new Dictionary<string, object>();
         report["generated"] = now.ToString("yyyy-MM-ddTHH:mm:ssZ");
         report["project"] = project;
-        report["days"] = days;
+        report["days"] = sinceGiven ? (object)null : days;
         report["since"] = since.ToString("yyyy-MM-ddTHH:mm:ssZ");
         report["transcriptFolder"] = dir;
         report["transcriptFolderFound"] = Directory.Exists(dir);
@@ -1134,7 +1157,9 @@ public static class CliextFieldReport
         var md = new StringBuilder();
         var shown = new Dictionary<string, string>();
         md.Append("# CLI Extensions field report\n\n");
-        md.Append("Project `").Append(r["project"]).Append("`, the last ").Append(r["days"]).Append(" days (since ").Append(r["since"]).Append("), generated ").Append(r["generated"]).Append(" in ").Append(r["seconds"]).Append(" s.\n\n");
+        md.Append("Project `").Append(r["project"]).Append("`, ");
+        if (r["days"] == null) md.Append("since ").Append(r["since"]); else md.Append("the last ").Append(r["days"]).Append(" days (since ").Append(r["since"]).Append(")");
+        md.Append(", generated ").Append(r["generated"]).Append(" in ").Append(r["seconds"]).Append(" s.\n\n");
         if (!(bool)r["transcriptFolderFound"]) md.Append("**No transcript folder at `").Append(r["transcriptFolder"]).Append("`**: only the failure log and the field notes are reported.\n\n");
         md.Append("Read ").Append(r["transcripts"]).Append(" session and ").Append(r["subagentTranscripts"]).Append(" subagent transcripts with ").Append(r["toolCalls"]).Append(" tool calls; ")
           .Append(r["failedCalls"]).Append(" failed (")
@@ -1237,6 +1262,6 @@ public static class CliextFieldReport
 if (-not ('CliextFieldReport' -as [type])) {
     Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies System.Web.Extensions, System.Core
 }
-$written = [CliextFieldReport]::Run($projectPath, $TranscriptRoot, $roots.ToArray(), $Days, $Out, $Before, $After, $Excerpt, $MaxFailureContexts)
+$written = [CliextFieldReport]::Run($projectPath, $TranscriptRoot, $roots.ToArray(), $Days, $sinceUtc, [bool]$Since, $Out, $Before, $After, $Excerpt, $MaxFailureContexts)
 if (-not $Quiet) { $written -split "`n" | ForEach-Object { Write-Output $_ } }
 exit 0

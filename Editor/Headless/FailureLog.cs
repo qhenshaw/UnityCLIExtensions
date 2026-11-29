@@ -131,9 +131,10 @@ namespace UnityCLIExtensions
                 lock (s_Gate)
                 {
                     Directory.CreateDirectory(CliExtPaths.StateDirectory);
-                    using var stream = new FileStream(LogFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
-                    using var writer = new StreamWriter(stream);
-                    writer.Write(line);
+                    using (var stream = new FileStream(LogFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                    using (var writer = new StreamWriter(stream))
+                        writer.Write(line);
+                    JsonLines.TrimIfLarge(LogFile);
                 }
             }
             catch { /* the log must never break the command */ }

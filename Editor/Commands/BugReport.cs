@@ -28,11 +28,30 @@ namespace UnityCLIExtensions
             }
         }
 
+        /// <summary>Where every report records when it started; <c>-SinceLast</c> starts the next report's window there.</summary>
+        public static string LastReportFile => Path.Combine(CliExtPaths.StateDirectory, "last-report.txt");
+
+        /// <summary>When this project's last report started, or null when none has been made.</summary>
+        public static DateTime? LastReportUtc
+        {
+            get
+            {
+                try
+                {
+                    if (!File.Exists(LastReportFile)) return null;
+                    return DateTime.TryParse(File.ReadAllText(LastReportFile).Trim(), System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out DateTime t) ? t : (DateTime?)null;
+                }
+                catch (IOException) { return null; }
+            }
+        }
+
         /// <summary>
-        /// Starts the script for the last <paramref name="days"/> days. Returns null and the zip it will write on success,
-        /// or the reason it couldn't start.
+        /// Starts the script for the last <paramref name="days"/> days, or from <paramref name="sinceUtc"/>, or (with
+        /// <paramref name="sinceLast"/>) from the last report. Returns null and the zip it will write on success, or the
+        /// reason it couldn't start.
         /// </summary>
-        public static string Launch(int days, bool openFolder, out string zip)
+        public static string Launch(int days, bool openFolder, out string zip, bool sinceLast = false, DateTime? sinceUtc = null)
         {
             zip = Path.Combine(ReportsDirectory, $"cliext-report-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
             if (Application.platform != RuntimePlatform.WindowsEditor) return "The bug report script only runs on Windows so far.";
@@ -43,7 +62,8 @@ namespace UnityCLIExtensions
             // Editor never reads, and it doesn't wait on the Editor. It queries the Editor itself, after this returns.
             var info = new ProcessStartInfo("powershell.exe",
                 $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\" -Project \"{CliExtPaths.ProjectRoot}\" " +
-                $"-Days {days} -Zip \"{zip}\"" + (openFolder ? "" : " -NoExplorer"))
+                $"-Days {days} -Zip \"{zip}\"" + (openFolder ? "" : " -NoExplorer") +
+                (sinceUtc.HasValue ? $" -Since {sinceUtc.Value:o}" : sinceLast ? " -SinceLast" : ""))
             {
                 UseShellExecute = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
@@ -62,9 +82,12 @@ namespace UnityCLIExtensions
         [MenuItem("Tools/CLI Extensions/Create Bug Report", priority = 22)]
         private static void MenuCreate()
         {
-            string error = Launch(14, true, out string zip);
+            // From the last report on (the first one covers 14 days), so a new report holds nothing already sent.
+            DateTime? last = LastReportUtc;
+            string error = Launch(14, true, out string zip, sinceLast: true);
+            string window = last.HasValue ? $"everything since the last report ({last.Value.ToLocalTime():yyyy-MM-dd HH:mm})" : "the last 14 days";
             if (error != null) Debug.LogWarning($"[CLI Extensions] {error}");
-            else Debug.Log($"[CLI Extensions] Building a bug report: {zip}. Explorer opens at it when it is done (usually under a minute). Look through it, then attach it to an issue at https://github.com/qhenshaw/UnityCLIExtensions/issues.");
+            else Debug.Log($"[CLI Extensions] Building a bug report of {window}: {zip}. Explorer opens at it when it is done (usually under a minute). Look through it, then attach it to an issue at https://github.com/qhenshaw/UnityCLIExtensions/issues.");
         }
     }
 }

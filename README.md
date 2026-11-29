@@ -993,7 +993,7 @@ cliext command or area:
   text or the failure's command and error), with the 15 calls before it and the 5 after, their arguments, a short
   excerpt of each output, the session id and the transcript path. One that matches no call says so.
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File <package>/Tools~/cliext-field-report.ps1 -Project <project> [-Days 14] [-Out <dir>]
+powershell -NoProfile -ExecutionPolicy Bypass -File <package>/Tools~/cliext-field-report.ps1 -Project <project> [-Days 14 | -Since <UTC ISO time>] [-Out <dir>]
 ```
 It writes `field-report.md` and `field-report.json` to `-Out` (default `Library/CLIExtensions/field-report/`) and
 changes nothing else; on about 160 transcripts it takes under 10 seconds. The report stays on the machine, and because
@@ -1023,10 +1023,18 @@ above, the failure log, the field notes, the dialog journal and watchdog status,
 versions, `Packages/manifest.json` and `packages-lock.json`, each installed skill's version and whether it was edited,
 the cliext block of `CLAUDE.md`, the end of `Editor.log`, the OS and PowerShell versions, and the Editor's answers to
 `cliext status`, `cliext.setup check` and `cliext.compile diagnostics` if it answered within a few seconds. It is
-usually well under a few MB. Options: `-Days 3` covers fewer days; `-FullTranscripts` adds the whole transcripts of the
+usually well under a few MB.
+
+**Only what's new since the last report.** Every report records when it was made (`Library/CLIExtensions/last-report.txt`).
+The Tools menu item covers only what happened since then: failures, notes, dialog entries and transcript tool calls
+from before the last report are left out, so a second report doesn't repeat the first. A project's first report covers
+the last 14 days. Nothing is deleted: the logs and your transcripts stay as they are. From PowerShell, add `-SinceLast`
+(or `-Since <UTC ISO time>` for an exact start); without either, the script covers the last `-Days` days.
+
+Other options: `-Days 3` covers fewer days; `-FullTranscripts` adds the whole transcripts of the
 sessions with a note or a failure (much larger, and they hold every prompt); `-NoEditor` doesn't ask the Editor at
-all; `-Out <folder>` puts the zip elsewhere. Agents can start the same thing with `unity command cliext.failures report`,
-which returns the zip's path at once and writes the zip in the background.
+all; `-Out <folder>` puts the zip elsewhere. Agents can start the same thing with `unity command cliext.failures report`
+(`--since-last true` for only what's new), which returns the zip's path at once and writes the zip in the background.
 
 ## Testing the package
 Two layers. EditMode tests in `Tests/` run inside the Editor: list the package under `testables` in the project's
@@ -1068,7 +1076,7 @@ All under `unity command --project-path <project>`:
 | `cliext.failures summary [--since <UTC ISO time>]` | The failure log grouped by command, exception type and top frame, then the field notes grouped by kind and command; most frequent first. |
 | `cliext.failures clear [--notes true]` | Deletes the failure log, or with `--notes true` the field notes. |
 | `cliext.failures note --kind <kind> --what "<one line>" [--command <cmd>] [--workaround "<one line>"]` or `--file note.json` | Records a field note: a cliext problem the failure log can't see. Kinds: bug, workaround, missing, docs, slow. |
-| `cliext.failures report [--days 14] [--open-folder true]` | Starts `Tools~/cliext-report.ps1` and returns the bug report zip's path (see [Reporting a problem](#reporting-a-problem)). |
+| `cliext.failures report [--days 14] [--since-last true \| --since <UTC ISO time>] [--open-folder true]` | Starts `Tools~/cliext-report.ps1` and returns the bug report zip's path (see [Reporting a problem](#reporting-a-problem)). `--since-last true` covers only what happened since the project's last report. |
 | `cliext.watchdog start` / `stop` | Starts or stops the watchdog. |
 | `cliext.watchdog report` | The watchdog's last report. |
 | `cliext.package import --path <file.unitypackage>` | Imports a .unitypackage without the Import dialog. |
@@ -1137,9 +1145,14 @@ Everything the package writes at runtime is under `Library/CLIExtensions/` (git-
 | `dialogs.jsonl` | Editor and watchdog | One JSON object per line: `time`, `source`, `kind` (`answered`, `clicked`, `escalated`, `shown`, `progress`, `crashed`, `exited`, `restarted`, `killed`), `title`, `message`, `buttons`, `answer`, `detail`. |
 | `failures.jsonl` | Editor, whenever a cliext command reports an error or throws | One JSON object per line: `time`, `command`, `parameters` (names only), `message`, `exception`, `frames` (the package's own), `unity`, `pipeline`, `package`, `os`, `agentMode`. Nothing is sent anywhere. |
 | `field-notes.jsonl` | Editor, `cliext.failures note` | One JSON object per line: `time`, `kind`, `command`, `what`, `workaround`, `unity`, `pipeline`, `package`. Nothing is sent anywhere. |
+| `last-report.txt` | `Tools~/cliext-report.ps1` | When the last bug report was made; `-SinceLast` and the Tools menu start the next report there. |
+| `test-runs/*.json` | Editor, `cliext.test run` | Each run's record; the newest 100 are kept. |
 | `field-report/` | `Tools~/cliext-field-report.ps1` | `field-report.md` and `field-report.json` (see [Field notes and the field report](#field-notes-and-the-field-report)). |
 | `watchdog-status.json` | Watchdog, every check | The last snapshot (see above). |
 | `watchdog-policy.json` | Editor | The rules the watchdog applies. |
 | `compile.json` | Editor, when an assembly finishes compiling | Each assembly's errors and warnings from its last compile. |
 | `snapshots/*.json` | Editor, `cliext.diff snapshot` | Scene and prefab snapshots. |
 | `watchdog.pid`, `watchdog.stop` | Watchdog, Editor | The running watchdog; a request to stop. |
+
+The three logs (`dialogs.jsonl`, `failures.jsonl`, `field-notes.jsonl`) are capped: once one passes 4 MB (about ten
+thousand failures), its oldest entries are dropped until 2 MB remain. Deleting the folder loses only this history.

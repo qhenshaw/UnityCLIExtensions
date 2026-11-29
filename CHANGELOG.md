@@ -1,6 +1,13 @@
 # Changelog
 All notable changes to Unity CLI Extensions. Versions are git tags: install one with `https://github.com/qhenshaw/UnityCLIExtensions.git#<version>`.
 
+## 0.36.0
+Bug reports that start from the last one, and capped logs. 229 EditMode tests pass, and the 27 `cliext-clitest.ps1` checks of the changed groups (failures, dialogs, watchdog, test, xcut, env) pass.
+- Bug reports can cover only what is new. Every report records when it was made (`Library/CLIExtensions/last-report.txt`), and `cliext-report.ps1 -SinceLast` (or `cliext.failures report --since-last true`) starts the next one there: failures, field notes, dialog entries and transcript tool calls from before it are left out of the zip, so a second report doesn't repeat the first. `-Since` / `--since` take an exact start. Tools > CLI Extensions > Create Bug Report now does this by itself; a project's first report covers 14 days. Nothing is deleted. `cliext-field-report.ps1` takes `-Since` too.
+- The logs are capped. `failures.jsonl`, `field-notes.jsonl` and `dialogs.jsonl` drop their oldest entries once one passes 4 MB, keeping the newest 2 MB, and `cliext.test` keeps the newest 100 run records. They had grown without limit.
+- `cliext-report.ps1` and `cliext-field-report.ps1` exit 2 for a bad argument (no such project, `-Days` below 1, a `-Since` that isn't a time). They had exited 1: `Write-Error` stopped the script before its `exit 2`.
+- `cliext-clitest.ps1`: new check `failures.report-since-last`.
+
 ## 0.35.0
 Fixes from the third field report (a networked game project on 0.34.0), and two commands it was missing. 227 EditMode tests pass, and the 28 `cliext-clitest.ps1` checks of the changed groups (test, vfx, import, mppm, xcut, env) pass.
 - New `cliext.mppm` group (Multiplayer Play Mode, Unity 6 with `com.unity.multiplayer.playmode`): `players` lists each player's number, name, type, state, role and tags; `activate --player 2` opens a virtual player's clone Editor and waits until it is Launched; `deactivate` closes it. MPPM has no public API for this, so the commands use the Editor's MultiplayerModule by reflection and exit 13 with what to do when it isn't there. An agent had reflected into MPPM itself to test two-player play.

@@ -21,15 +21,24 @@ The zip holds:
 - the Editor's answers, when it answered;
 - with -FullTranscripts, the whole transcripts of the sessions that hold a note or a failure (without it, excerpts only).
 
+The window is the last -Days days, or from -Since (an exact time), or with -SinceLast from when this project's last
+report was made (Library/CLIExtensions/last-report.txt, written by every report; the first report falls back to -Days).
+Failures, notes, dialog entries and tool calls before it are left out. Nothing is deleted.
+
 Exit codes: 0 when the zip was written, 2 for a bad argument (no such project).
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File cliext-report.ps1 -Project E:/Games/MyGame
 powershell -NoProfile -ExecutionPolicy Bypass -File cliext-report.ps1 -Project E:/Games/MyGame -Days 3 -FullTranscripts
+powershell -NoProfile -ExecutionPolicy Bypass -File cliext-report.ps1 -Project E:/Games/MyGame -SinceLast
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Project,
     [int]$Days = 14,
+    # Start the window at this time (ISO 8601) instead of -Days back.
+    [string]$Since = '',
+    # Start the window when this project's last report was made (falls back to -Days for the first one).
+    [switch]$SinceLast,
     # Add the full transcripts of the sessions that hold a note or a failure (they can be large and hold prompts).
     [switch]$FullTranscripts,
     # Don't ask the Editor anything; read files only.
@@ -45,8 +54,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not (Test-Path -LiteralPath $Project -PathType Container)) { Write-Error "No project folder at '$Project'."; exit 2 }
-if ($Days -lt 1) { Write-Error "-Days $Days`: give 1 or more."; exit 2 }
+if (-not (Test-Path -LiteralPath $Project -PathType Container)) { [Console]::Error.WriteLine("No project folder at '$Project'."); exit 2 }
+if ($Days -lt 1) { [Console]::Error.WriteLine("-Days $Days`: give 1 or more."); exit 2 }
 $projectPath = (Resolve-Path -LiteralPath $Project).Path.TrimEnd('\', '/')
 $tools = Split-Path -Parent $MyInvocation.MyCommand.Path
 $scriptPackage = Split-Path -Parent $tools
@@ -56,10 +65,30 @@ if (-not $Zip) {
     $Zip = Join-Path $Out "cliext-report-$stamp.zip"
 }
 $Zip = [IO.Path]::GetFullPath($Zip)
+$startedUtc = (Get-Date).ToUniversalTime()
+$lastReportFile = Join-Path $projectPath 'Library\CLIExtensions\last-report.txt'
+$windowNote = $null
+function ConvertTo-Utc([string]$text) {
+    $parsed = [DateTime]::MinValue
+    $styles = [Globalization.DateTimeStyles]::AdjustToUniversal -bor [Globalization.DateTimeStyles]::AssumeUniversal
+    if ([DateTime]::TryParse($text, [Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$parsed)) { return $parsed }
+    return $null
+}
+if ($Since) {
+    if (-not (ConvertTo-Utc $Since)) { [Console]::Error.WriteLine("-Since '$Since' is not a date and time: use ISO 8601, e.g. 2026-11-29T08:16:56Z."); exit 2 }
+}
+elseif ($SinceLast) {
+    $last = $(if (Test-Path -LiteralPath $lastReportFile) { ConvertTo-Utc ([IO.File]::ReadAllText($lastReportFile).Trim()) } else { $null })
+    if ($last) { $Since = $last.ToString('o') }
+    else { $windowNote = "-SinceLast: no earlier report in this project, so it covers the last $Days days." }
+}
+$sinceUtc = $(if ($Since) { ConvertTo-Utc $Since } else { $startedUtc.AddDays(-$Days) })
+$window = $(if ($Since) { "everything since $($sinceUtc.ToString('yyyy-MM-dd HH:mm:ss')) UTC" } else { "the last $Days days" })
 $stage = Join-Path ([IO.Path]::GetTempPath()) ("cliext-report-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $stage | Out-Null
 $utf8 = New-Object Text.UTF8Encoding($false)
 $notes = New-Object Collections.Generic.List[string]   # what couldn't be collected, for README.txt
+if ($windowNote) { $notes.Add($windowNote) }
 $state = Join-Path $projectPath 'Library\CLIExtensions'
 
 function Save-Text([string]$rel, [string]$text) {
@@ -100,6 +129,16 @@ function Copy-State([string]$name, [string]$rel, [int]$maxLines = 20000) {
             $notes.Add("$name is large: only its last $maxLines lines are included.")
         }
         else { Save-Text $rel (Read-Shared $src) }
+        # With -Since or -SinceLast, a log keeps only the entries in the window (each line's "time").
+        if ($Since -and $name -like '*.jsonl') {
+            $dest = Join-Path $stage $rel
+            $kept = @([IO.File]::ReadAllLines($dest, $utf8) | Where-Object {
+                $m = [regex]::Match($_, '"time"\s*:\s*"([^"]+)"')
+                $t = $(if ($m.Success) { ConvertTo-Utc $m.Groups[1].Value } else { $null })
+                $t -and $t -ge $sinceUtc
+            })
+            [IO.File]::WriteAllText($dest, $(if ($kept.Count) { ($kept -join "`n") + "`n" } else { '' }), $utf8)
+        }
     }
     catch { $notes.Add("Couldn't read ${name}: $($_.Exception.Message)") }
 }
@@ -162,6 +201,7 @@ Save-Json 'editor\editor-queries.json' $editor
 $fieldReport = Join-Path $tools 'cliext-field-report.ps1'
 $frOut = Join-Path $stage 'field-report'
 $frArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $fieldReport, '-Project', $projectPath, '-Days', "$Days", '-Out', $frOut, '-Quiet')
+if ($Since) { $frArgs += @('-Since', $sinceUtc.ToString('o')) }
 if ($TranscriptRoot) { $frArgs += @('-TranscriptRoot', $TranscriptRoot) }
 # Windows PowerShell turns a native command's stderr into errors under -ErrorAction Stop; collect it as text instead.
 $ErrorActionPreference = 'Continue'
@@ -240,7 +280,8 @@ Save-Json 'versions.json' ([ordered]@{
     clr = $PSVersionTable.CLRVersion.ToString()
     culture = (Get-Culture).Name
     generated = (Get-Date).ToUniversalTime().ToString('o')
-    days = $Days
+    days = $(if ($Since) { $null } else { $Days })
+    since = $sinceUtc.ToString('o')
     fullTranscripts = [bool]$FullTranscripts
 })
 
@@ -347,7 +388,7 @@ $files = Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object { $_.
 $lines = New-Object Collections.Generic.List[string]
 $lines.Add("Unity CLI Extensions bug report")
 $lines.Add("Project: $projectPath")
-$lines.Add("Made: $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')), covering the last $Days days.")
+$lines.Add("Made: $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')), covering $window.")
 $lines.Add("Editor: $(if ($editor.answered) { 'answered' } elseif ($editor.queried) { "did not answer ($($editor.reason))" } else { $editor.reason })")
 $lines.Add('')
 $lines.Add('HOW TO SEND IT')
@@ -375,6 +416,8 @@ if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force 
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, $partial, [IO.Compression.CompressionLevel]::Optimal, $false)
 if (Test-Path -LiteralPath $Zip) { Remove-Item -LiteralPath $Zip -Force }
 Move-Item -LiteralPath $partial $Zip    # the zip appears only when complete
+# The next -SinceLast report starts where this one started, so nothing recorded while it ran is missed.
+try { New-Item -ItemType Directory -Force (Split-Path -Parent $lastReportFile) | Out-Null; [IO.File]::WriteAllText($lastReportFile, $startedUtc.ToString('o'), $utf8) } catch { }
 Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 
 $size = (Get-Item -LiteralPath $Zip).Length
