@@ -267,6 +267,8 @@ Add-Check 'test.play-start-scene' 'cliext.test' 'a Play Mode run with a Play Mod
     finally {
         [void](Invoke-Cli @('script', 'eval', '--file', $clearStart, '--format', 'json'))
         Remove-Item $dir, "$dir.meta" -Recurse -Force -ErrorAction SilentlyContinue
+        $parent = Split-Path $dir
+        if ((Test-Path $parent) -and -not (Get-ChildItem $parent -Force)) { Remove-Item $parent, "$parent.meta" -Force -ErrorAction SilentlyContinue }
         [void](Compile-AndWait)
     }
 }
