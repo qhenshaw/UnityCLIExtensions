@@ -19,6 +19,8 @@ unity command cliext.import batch --folder <folder> --type Texture2D --set "maxT
 - `--set` takes the importer's own public property names (TextureImporter: `textureType`, `textureCompression`,
   `spriteImportMode`, `sRGBTexture`, `alphaSource`, ...; ModelImporter: `globalScale`, `materialImportMode`, ...).
   An unknown name or enum value exits 2 with "Did you mean" and the valid names: use that list, don't guess twice.
+  A texture also takes the TextureImporterSettings fields it has no property for, in the same list
+  (`textureShape=Texture2DArray;flipbookRows=4;flipbookColumns=4` turns a flipbook sheet into a texture array).
 - Subfolders are included. `--filter` matches the file name only (`*.png`, `Hero_*`), never a path.
 - A mixed folder fails as a whole when one importer type lacks a setting: add `--type Texture2D` (or `Model`,
   `AudioClip`) or `--filter`. `--platform Android|iOS|WebGL|Standalone|...` writes that platform's override and turns

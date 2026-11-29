@@ -20,7 +20,9 @@ namespace UnityCLIExtensions.TestRunner
 
         [CliGroupCommand(Group, "Run tests and return that run's own result: counts and each failure with its message. The filter is matched first (--filter-type name: part of the full name; " +
                                 "exact; assembly; category), and a filter that matches nothing fails with the closest names. Refuses while an open scene has unsaved changes (the Test Runner would stop at a save prompt). " +
-                                "Edit Mode waits for the result; Play Mode reloads the domain, so it returns the run id: read it with cliext.test result --wait true.",
+                                "Edit Mode waits for the result; Play Mode reloads the domain, so it returns the run id: read it with cliext.test result --wait true. " +
+                                "A Play Mode run clears the Play Mode start scene (EditorSceneManager.playModeStartScene) for the run and puts it back after (startSceneCleared), " +
+                                "and closes the Test Runner's InitTestScene left open by a stopped run.",
             Name = "run", Tags = new[] { "cliext", "tests" }, MainThreadRequired = true, Effect = CommandEffect.Destructive)]
         internal static async Task<ExitCode> Run(
             CommandContext cmd,
@@ -40,6 +42,9 @@ namespace UnityCLIExtensions.TestRunner
             }
             if (EditorApplication.isPlayingOrWillChangePlaymode) { cmd.Fail("Stop Play mode first (editor.playmode stop)."); return ExitCode.Failed; }
             if (EditorApplication.isCompiling) { cmd.Fail("The Editor is compiling; wait for it (cliext.wait idle)."); return ExitCode.Failed; }
+            var leftovers = TestRuns.DiscardLeftoverTestScenes();
+            if (leftovers.Count > 0)
+                cmd.Log.Info($"Closed the Test Runner's leftover scene {string.Join(", ", leftovers)} (from a run that was stopped or hung; it is never saved to disk).");
             var dirty = TestRuns.DirtyScenes();
             if (dirty.Count > 0)
             {
@@ -59,8 +64,17 @@ namespace UnityCLIExtensions.TestRunner
                 var all = TestRuns.Match(root, "", "name");
                 var assemblies = all.Select(TestRuns.AssemblyOf).Where(a => a != null).Distinct().OrderBy(a => a).ToList();
                 var close = Closest(all.Select(t => t.FullName), filter ?? "");
-                cmd.Result.Write(new { matched = 0, mode = testMode.ToString(), assemblies, close });
-                cmd.Fail($"No {testMode} test matches '{filter}' ({filterType}). {all.Count} {testMode} tests exist, in {assemblies.Count} assemblies.");
+                // The filter may name tests of the other mode (a PlayMode assembly run with the default --mode edit).
+                var otherMode = testMode == TestMode.EditMode ? TestMode.PlayMode : TestMode.EditMode;
+                int inOther = 0;
+                if (!string.IsNullOrWhiteSpace(filter))
+                {
+                    var otherRoot = await RetrieveTests(otherMode);
+                    if (otherRoot != null) inOther = TestRuns.Match(otherRoot, filter, filterType).Count;
+                }
+                string modeHint = inOther > 0 ? $" {inOther} {otherMode} test(s) match it: add --mode {(otherMode == TestMode.PlayMode ? "play" : "edit")}." : "";
+                cmd.Result.Write(new { matched = 0, mode = testMode.ToString(), assemblies, close, matchedInOtherMode = inOther });
+                cmd.Fail($"No {testMode} test matches '{filter}' ({filterType}).{modeHint} {all.Count} {testMode} tests exist, in {assemblies.Count} assemblies.");
                 return ExitCode.NotFound;
             }
 
@@ -103,7 +117,12 @@ namespace UnityCLIExtensions.TestRunner
                 if (clock.Elapsed.TotalSeconds >= budget)
                 {
                     cmd.Result.Write(record);
-                    cmd.Fail($"Run {runId} was still {record.status} after {clock.Elapsed.TotalSeconds:0} s.");
+                    string why = record.status == "started" && record.mode == "play"
+                        ? " The Test Runner never began the tests (a run that began is \"running\"). Look for what replaced its scene or stopped it: " +
+                          "project code setting EditorSceneManager.playModeStartScene again after cliext.test run cleared it, a dialog (cliext.dialogs log), " +
+                          "or Play mode left by hand. Stop Play mode (editor.playmode stop) before the next run."
+                        : "";
+                    cmd.Fail($"Run {runId} was still {record.status} after {clock.Elapsed.TotalSeconds:0} s.{why}");
                     return ExitCode.TimedOut;
                 }
                 cmd.CancellationToken.ThrowIfCancellationRequested();

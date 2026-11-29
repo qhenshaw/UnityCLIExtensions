@@ -28,6 +28,8 @@ namespace UnityCLIExtensions.TestRunner
         public int skipped;
         public int inconclusive;
         public double durationSeconds;
+        /// <summary>The Play Mode start scene (EditorSceneManager.playModeStartScene) cleared for this run and put back after it, or empty.</summary>
+        public string startSceneCleared;
         public List<TestFailure> failures = new List<TestFailure>();
     }
 
@@ -53,7 +55,66 @@ namespace UnityCLIExtensions.TestRunner
         static TestRuns()
         {
             TestRunnerApi.RegisterTestCallback(s_Recorder);
+            // A start scene cleared for a run that has since ended (the Editor reloaded before RunFinished put it back).
+            if (!string.IsNullOrEmpty(SessionState.GetString(StartSceneKey, "")))
+            {
+                var latest = Load(LatestRunId);
+                if (latest == null || (latest.status != "started" && latest.status != "running")) EditorApplication.delayCall += RestoreStartScene;
+            }
         }
+
+        private const string StartSceneKey = "CliExt.TestRuns.StartScene";
+
+        /// <summary>
+        /// Clears EditorSceneManager.playModeStartScene for a Play Mode run: the Test Runner enters Play mode in its own
+        /// scene, and a start scene would replace it, so no test runs and the run never leaves "started". Returns the
+        /// scene's path (put back by RestoreStartScene when the run ends), or null when none is set.
+        /// </summary>
+        private static string ClearStartScene()
+        {
+            var start = EditorSceneManager.playModeStartScene;
+            if (start == null) return null;
+            string path = AssetDatabase.GetAssetPath(start);
+            SessionState.SetString(StartSceneKey, path);
+            EditorSceneManager.playModeStartScene = null;
+            return path;
+        }
+
+        public static void RestoreStartScene()
+        {
+            string path = SessionState.GetString(StartSceneKey, "");
+            if (string.IsNullOrEmpty(path)) return;
+            SessionState.EraseString(StartSceneKey);
+            // Project code may already have set it again (an [InitializeOnLoad] that sets it on every reload); leave that.
+            if (EditorSceneManager.playModeStartScene != null) return;
+            var scene = AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
+            if (scene != null) EditorSceneManager.playModeStartScene = scene;
+        }
+
+        /// <summary>
+        /// Closes the Test Runner's own InitTestScene&lt;guid&gt;.unity left open (unsaved, never on disk) by a run that
+        /// was stopped or hung. It holds nothing of the project's, and the dirty-scene check would otherwise refuse
+        /// every run. Returns the scenes discarded.
+        /// </summary>
+        public static List<string> DiscardLeftoverTestScenes()
+        {
+            var leftovers = new List<UnityEngine.SceneManagement.Scene>();
+            for (int i = 0; i < EditorSceneManager.sceneCount; i++)
+            {
+                var s = EditorSceneManager.GetSceneAt(i);
+                if (IsLeftoverTestScene(s.path)) leftovers.Add(s);
+            }
+            if (leftovers.Count == 0) return new List<string>();
+            var names = leftovers.Select(s => s.path).ToList();
+            if (leftovers.Count >= EditorSceneManager.sceneCount)
+                EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+            else
+                foreach (var s in leftovers) EditorSceneManager.CloseScene(s, true);
+            return names;
+        }
+
+        public static bool IsLeftoverTestScene(string path) =>
+            !string.IsNullOrEmpty(path) && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(path), @"^InitTestScene[0-9a-fA-F-]{8,}\.unity$") && !File.Exists(path);
 
         private static string Folder
         {
@@ -156,9 +217,12 @@ namespace UnityCLIExtensions.TestRunner
                 startedUtc = DateTime.UtcNow.ToString("o"),
                 matched = tests.Count
             };
+            if (mode == TestMode.PlayMode) record.startSceneCleared = ClearStartScene() ?? "";
             // The id is known only once Execute returns, but callbacks can fire inside it: keep the record pending.
             s_Recorder.pending = record;
-            string runId = api.Execute(settings);
+            string runId;
+            try { runId = api.Execute(settings); }
+            catch { s_Recorder.pending = null; RestoreStartScene(); throw; }
             record.runId = runId;
             s_Recorder.pending = null;
             Save(record);
@@ -188,6 +252,7 @@ namespace UnityCLIExtensions.TestRunner
 
             public void RunFinished(ITestResultAdaptor result)
             {
+                RestoreStartScene();
                 var record = Current();
                 if (record == null || record.status == "completed" || record.status == "failed") return;
                 record.finishedUtc = DateTime.UtcNow.ToString("o");

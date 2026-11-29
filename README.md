@@ -47,6 +47,7 @@ This package works in three layers:
 - [Animation import, clips and avatar masks](#animation-import-clips-and-avatar-masks)
 - [Physics, NavMesh and quality settings](#physics-navmesh-and-quality-settings)
 - [URP renderer features](#urp-renderer-features)
+- [Multiplayer Play Mode players](#multiplayer-play-mode-players)
 - [Agent files: the skills and CLAUDE.md](#agent-files-the-skills-and-claudemd)
 - [Field notes and the field report](#field-notes-and-the-field-report)
 - [Reporting a problem](#reporting-a-problem)
@@ -462,7 +463,10 @@ a flow slot, such as a spawner's Stop), and an output slot to an input slot othe
 default value. Values are text: numbers, `true`/`false`, enum names, `[x,y,z]` for vectors (also the VFX wrappers
 such as Position and Vector) and colours (or `#RRGGBB`), asset paths for textures and meshes,
 `[[time,value],...]` for curves and `[[time,r,g,b(,a)],...]` for gradients, and JSON for other structs.
-`--space Local|World` sets a slot's space.
+`--space Local|World` sets a slot's space. On a context with no `--slot`, `--space` sets the system's simulation space
+(the Local/World toggle in the context's header, shared by every context of the system; `inspect` shows it as
+`space`). New systems are Local: particles move with the VisualEffect, so a trail or a moving emitter needs World.
+Nested slots are reached with dots (`arcSphere.sphere.radius`), and a slot that isn't found lists every dotted path.
 
 **Many edits, one compile.** `cliext.vfx edit` applies a JSON array of ops in order and saves once. An op that adds
 a model can name it with `as`; later ops refer to it as `$name`:
@@ -808,8 +812,9 @@ unity command cliext.import batch --folder Assets/Art/UI --type Texture2D --set 
 unity command cliext.import batch --folder Assets/Art/Props --filter "*.fbx" --set "globalScale=1;meshCompression=Medium;materialImportMode=None"
 unity command cliext.import batch --folder Assets/Art --type Texture2D --platform Android --set "maxTextureSize=512;format=ASTC_6x6"
 ```
-`--set` takes the importer's own property names (TextureImporter, ModelImporter, ...); `--platform` writes a texture
-platform override. Each changed asset comes back with `name: old -> new`.
+`--set` takes the importer's own property names (TextureImporter, ModelImporter, ...), and on a texture also the
+TextureImporterSettings fields it has no property for (`textureShape=Texture2DArray;flipbookRows=4;flipbookColumns=4`
+for a flipbook array, `cubemapConvolution`, ...); `--platform` writes a texture platform override. Each changed asset comes back with `name: old -> new`.
 
 `cliext.presets` manages default presets per folder and checks them:
 - `list`: the default presets per type, with their filters (one `{defaults: 0, note}` record when there are none).
@@ -903,6 +908,20 @@ left out, it is the active URP asset's default renderer.
   field exits 6 with the fields the feature has; either adds nothing. A name already taken gets a number.
 - `cliext.urp set_renderer_feature --feature Outline [--set ...] [--active true|false] [--name Glow]` and
   `remove_renderer_feature --feature Outline` (a name or index; a missing-script entry by its index).
+
+## Multiplayer Play Mode players
+With the Multiplayer Play Mode package (`com.unity.multiplayer.playmode`, Unity 6), `cliext.mppm` turns virtual
+players on and off without the Multiplayer Play Mode window. MPPM has no public API for this, so the commands use
+the Editor's MultiplayerModule by reflection; if a Unity version changes it, they exit 13 and say to use the window.
+
+- `cliext.mppm players`: number (1 is the main Editor, 2 to 4 the virtual players), name, type, state (`NotLaunched`,
+  `Launching`, `Launched`, `UnexpectedlyStopped`), role and tags.
+- `cliext.mppm activate --player 2 [--wait true] [--timeout 180]`: opens the player's clone Editor, as its checkbox in
+  the window does, and waits until it is `Launched`. The clone enters and leaves Play mode with the main Editor. It
+  fails on compile errors (a clone can't start then); the first launch of a clone can take minutes while it imports.
+- `cliext.mppm deactivate --player 2`: closes it again.
+
+`--player` takes the number or the name. Without the package set up, every command exits 13 and names the package.
 
 ## Agent files: the skills and CLAUDE.md
 The package ships Claude Code skills in `Skills~/`:
@@ -1062,7 +1081,7 @@ All under `unity command --project-path <project>`:
 | `cliext.playmode time_scale --value <n>` | Sets `Time.timeScale` (slow motion for captures) and returns the previous value. |
 | `cliext.edits begin [--expire-after 300]` / `end` / `status` | An edit batch: no import or reload until `end`, which compiles once. |
 | `cliext.test affected [--files "a;b"] [--since HEAD] [--all true]` | The test assemblies a change affects, with the commands that run them. |
-| `cliext.test run [--filter f] [--filter-type name\|exact\|assembly\|category] [--mode edit\|play]` | Runs tests and returns that run's own result; an empty match fails. |
+| `cliext.test run [--filter f] [--filter-type name\|exact\|assembly\|category] [--mode edit\|play]` | Runs tests and returns that run's own result; an empty match fails (and says when the other `--mode` has matches). A Play Mode run clears a Play Mode start scene for the run and puts it back. |
 | `cliext.test result [--run-id id] [--wait true]` | A run's result (default: the latest). |
 | `cliext.eval run --file f.cs [--vars "k=v;k=v"] [--print true]` | Runs a snippet with its `{{placeholders}}` filled. |
 | `cliext.playmode wait_until --file f.cs [--vars ...] [--timeout 60]` | Runs a snippet every second until it returns `ready`. |
@@ -1075,7 +1094,7 @@ All under `unity command --project-path <project>`:
 | `cliext.vfx types [--kind k] [--filter text]` | The contexts, blocks, operators and parameter types a VFX Graph can hold. |
 | `cliext.vfx inspect --path <vfx> [--id id] [--details false]` | A graph's models with ids, settings, slot values and links. |
 | `cliext.vfx create --path <vfx>` | Creates an empty VFX Graph. |
-| `cliext.vfx add` / `remove` / `set` / `link` / `unlink` | One edit, then save and compile. |
+| `cliext.vfx add` / `remove` / `set` / `link` / `unlink` | One edit, then save and compile. `set --space World` on a context sets its system's simulation space. |
 | `cliext.vfx edit --path <vfx> --ops <json> \| --ops-file <path>` | Many edits, one save and compile. |
 | `cliext.vfx check --path <vfx> [--strict true]` | Mistakes that compile but show nothing, VFX Graph's own warnings, and the attributes each event reads from script. |
 | `cliext.shadergraph types [--filter text] [--targets true]` | The nodes by menu path, or the targets and materials. |
@@ -1091,12 +1110,13 @@ All under `unity command --project-path <project>`:
 | `cliext.animator live` / `drive --object <GameObject>` | An Animator's live state, and driving it (Play mode). |
 | `cliext.cinemachine list` / `create` / `set` / `blend` | Cinemachine cameras, the live camera and blends. |
 | `cliext.urp renderer_features` / `add_renderer_feature` / `set_renderer_feature` / `remove_renderer_feature` | A URP renderer's features, with their field values. |
+| `cliext.mppm players` / `activate` / `deactivate --player <n>` | Multiplayer Play Mode's virtual players: their state, and turning them on and off. |
 | `cliext.timeline inspect` / `edit` / `bind` / `director [--read objs] [--keep-pose true]` | Timeline clips, tracks, markers, bindings and scrubbing (Edit-mode scrubs put the bound objects back; the active clip per track). |
 | `cliext.uitk inspect` / `edit --path <uxml or uss>` | Read and edit UXML and USS, checked by the importer. |
 | `cliext.uitk tree` / `query` / `click` / `set_value` | The live visual tree, clicking and setting values (`matches`, and a warning for an ambiguous selector). |
 | `cliext.splines list` / `inspect` / `create` / `edit` / `sample` | SplineContainers, knots, and sampling. |
 | `cliext.addressables status` / `init` / `entries` / `edit` / `build` / `analyze` | Addressables groups, entries, builds and Analyze. |
-| `cliext.import batch --folder <f> --set "k=v;..."` | Import settings across many assets. |
+| `cliext.import batch --folder <f> --set "k=v;..."` | Import settings across many assets (a texture also takes TextureImporterSettings fields such as `flipbookRows`). |
 | `cliext.presets list` / `create` / `set_default` / `apply` / `audit` | Default presets per folder, and the assets that break them. |
 | `cliext.anim takes` / `edit_clips --path <model>` | A model's takes and imported clips (loop, root motion, masks, events). |
 | `cliext.anim clip` / `edit_clip --path <anim>` | Keys, events and settings on .anim clips. |

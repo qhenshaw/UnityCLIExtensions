@@ -31,7 +31,7 @@ namespace UnityCLIExtensions.VFX
         public string slot;
         /// <summary>For set: the value, as text (see VfxGraphDocument.Parse).</summary>
         public string value;
-        /// <summary>For set of a slot: Local, World or None.</summary>
+        /// <summary>For set of a slot: Local, World or None. For set of a context with no slot: the system's simulation space, Local or World.</summary>
         public string space;
         /// <summary>For link/unlink: a context id (flow) or model:slot (data).</summary>
         public string from;
@@ -161,6 +161,23 @@ namespace UnityCLIExtensions.VFX
                 case "set":
                 {
                     VFXModel model = Resolve(op.id);
+                    // A system's simulation space (the Local/World toggle in a context's header) is its data's, not a setting.
+                    if (model is VFXContext spaced && string.IsNullOrEmpty(op.slot) &&
+                        (!string.IsNullOrEmpty(op.space) || string.Equals(op.setting, "space", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        string wanted = !string.IsNullOrEmpty(op.space) ? op.space : op.value;
+                        if (string.IsNullOrWhiteSpace(wanted)) throw new ArgumentException("set of a system's space needs Local or World (\"space\":\"World\").");
+                        if (!spaced.spaceable)
+                            throw new ArgumentException($"{spaced.GetType().Name} ({spaced.contextType}) has no simulation space: set it on the system's Initialize, Update or Output context.");
+                        var contextSpace = typeof(VFXContext).GetProperty("space");
+                        object parsedSpace;
+                        try { parsedSpace = Enum.Parse(contextSpace.PropertyType, wanted.Trim(), true); }
+                        catch (ArgumentException) { throw new ArgumentException($"'{wanted}' isn't a space: use Local or World."); }
+                        if (Convert.ToInt32(parsedSpace) < 0 || string.Equals(parsedSpace.ToString(), "None", StringComparison.OrdinalIgnoreCase))
+                            throw new ArgumentException("A system's space is Local or World.");
+                        contextSpace.SetValue(spaced, parsedSpace);
+                        return new { op = "set", id = op.id, space = spaced.space.ToString(), system = "the whole system (every context sharing its data) uses this space" };
+                    }
                     if (!string.IsNullOrEmpty(op.setting))
                     {
                         VFXSetting setting = model.GetSetting(op.setting);
@@ -330,6 +347,7 @@ namespace UnityCLIExtensions.VFX
                     return new
                     {
                         id, kind = "context", type = c.GetType().Name, contextType = c.contextType.ToString(), label = c.label, position = Pos(c),
+                        space = c.spaceable ? c.space.ToString() : null,
                         flowFrom = c.inputFlowSlot.SelectMany((f, i) => f.link.Select(l => new { id = VfxGraphDocument.IdOf(l.context), fromIndex = l.slotIndex, toIndex = i })).ToArray(),
                         flowTo = c.outputFlowSlot.SelectMany((f, i) => f.link.Select(l => new { id = VfxGraphDocument.IdOf(l.context), fromIndex = i, toIndex = l.slotIndex })).ToArray(),
                         settings, inputs,

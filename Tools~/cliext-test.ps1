@@ -108,8 +108,12 @@ foreach ($t in @($plan.testAssemblies)) {
         foreach ($k in 'passed', 'failed', 'skipped', 'inconclusive') { $run[$k] = $record.$k }
         $run.failures = @($record.failures | ForEach-Object { "$($_.fullName): $($_.message)" })
     }
+    elseif ($r.ExitCode -eq 13 -and $r.Output -match "No \w+ test matches '$([regex]::Escape($t.name))' \(assembly\)" -and $r.Output -notmatch 'add --mode') {
+        # A test assembly that holds no tests (helpers shared by test assemblies): nothing to run, not a failure.
+        $run.status = 'no-tests'
+    }
     else { $run.output = $r.Output.Trim() }
-    if ($run.exitCode -ne 0) { $failed = $true }
+    if ($run.exitCode -ne 0 -and $run.status -ne 'no-tests') { $failed = $true }
     $runs += $run
 }
 

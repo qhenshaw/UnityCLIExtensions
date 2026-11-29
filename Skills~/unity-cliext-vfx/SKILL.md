@@ -68,6 +68,17 @@ for world-positioned bursts), `Update Particle`, `Output Particle Unlit Quad` (s
 
 Confirm a texture's flipbook grid before using it as one; a wrong grid shows half sprites.
 
+Slots inside a slot are reached with dots: `arcSphere.sphere.radius`. A slot that isn't found lists every path.
+
+## Simulation space
+
+A new system simulates in **Local** space: every particle moves with the VisualEffect. That is right for an effect
+that stays put or should follow its object (an aura). For a trail, a projectile's flame or any emitter that moves,
+set the system to **World** so particles stay where they were born; in Local a particle strip collapses with its
+emitter and draws nothing. Set it on any context of the system with no slot:
+`{"op":"set","id":"$init","space":"World"}` (or `cliext.vfx set --id <context> --space World`). `inspect` shows each
+context's `space`. Check it whenever an effect follows its emitter in a way it shouldn't, or a trail shows nothing.
+
 ## C# side
 
 - Send bursts with `visualEffect.SendEvent("OnPlay", attribute)` and a reused `VFXEventAttribute`

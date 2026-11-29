@@ -3,6 +3,7 @@
     "rootNamespace": "UnityCLIExtensions.Tests",
     "references": [
         "UnityCLIExtensions.Editor",
+        "UnityCLIExtensions.TestRunner",
         "UnityCLIExtensions.Tests.Runtime",
         "Unity.Pipeline.Attributes",
         "UnityEngine.TestRunner",

@@ -1,6 +1,18 @@
 # Changelog
 All notable changes to Unity CLI Extensions. Versions are git tags: install one with `https://github.com/qhenshaw/UnityCLIExtensions.git#<version>`.
 
+## 0.35.0
+Fixes from the third field report (a networked game project on 0.34.0), and two commands it was missing. 227 EditMode tests pass, and the 28 `cliext-clitest.ps1` checks of the changed groups (test, vfx, import, mppm, xcut, env) pass.
+- New `cliext.mppm` group (Multiplayer Play Mode, Unity 6 with `com.unity.multiplayer.playmode`): `players` lists each player's number, name, type, state, role and tags; `activate --player 2` opens a virtual player's clone Editor and waits until it is Launched; `deactivate` closes it. MPPM has no public API for this, so the commands use the Editor's MultiplayerModule by reflection and exit 13 with what to do when it isn't there. An agent had reflected into MPPM itself to test two-player play.
+- `cliext.test run --mode play` clears the Play Mode start scene (`EditorSceneManager.playModeStartScene`) for the run and puts it back when the run ends (`startSceneCleared` in the reply). The start scene replaced the Test Runner's scene, so no test ran and the run sat at `started` for an hour. A `result --wait` that times out on a Play Mode run still `started` says the Test Runner never began and what to look for.
+- `cliext.test run` closes the Test Runner's `InitTestScene<id>.unity` left open by a stopped or hung run. The unsaved-scene check had refused every run after one and suggested saving it.
+- `cliext.test run` with no match says when the other mode has matches ("add --mode play"). A PlayMode assembly run with the default `--mode edit` had said only that no EditMode test matched.
+- `cliext.vfx set` (and the `set` op) with `--space` and no `--slot` on a context sets the system's simulation space, Local or World: the toggle in the context's header. `inspect` shows each context's `space`. New systems are Local, so trails and moving emitters drew nothing, and an agent had edited `m_Space` in the `.vfx` file by hand.
+- `cliext.vfx`: a slot that isn't found lists every dotted path below the slots (`arcSphere.sphere.radius`), not only the top-level names.
+- `cliext.import batch` on a texture takes the TextureImporterSettings fields TextureImporter has no property for: `flipbookRows`, `flipbookColumns`, `cubemapConvolution` and others.
+- `cliext-clitest.ps1`: new checks `test.play-start-scene`, `vfx.system-space` and `mppm.not-set-up`.
+- `cliext-test.ps1`: a test assembly with no tests in it (helpers shared by test assemblies) is reported as `no-tests`, not a failure. `-All` had exited 6 on the package's own `Tests.Runtime`.
+
 ## 0.34.0
 Fixes from the second field report (the same game project, on 0.33.0), and a command it was missing. 223 EditMode tests pass, and the 42 `cliext-clitest.ps1` checks of the changed groups (uitk, urp, failures, sg, test, xcut, env) pass.
 - New `cliext.urp` group (with URP 14 or later): `renderer_features` lists a renderer's features (index, name, type, active, serialized fields) and the classes that can be added; `add_renderer_feature --type <class> [--name] [--set "field=value;..."] [--active false]` adds one as the renderer's Inspector does (a sub-asset in `m_RendererFeatures` and `m_RendererFeatureMap`); `set_renderer_feature` changes its fields, active state or name; `remove_renderer_feature` takes it off. `--renderer` defaults to the active URP asset's default renderer.

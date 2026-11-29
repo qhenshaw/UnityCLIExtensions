@@ -237,6 +237,40 @@ Add-Check 'test.run-own-result' 'cliext.test' 'an EditMode run returns its own c
     "$($r.json.passed)/$($r.json.total) passed in $([math]::Round($r.json.durationSeconds, 1))s"
 }
 
+Add-Check 'test.play-start-scene' 'cliext.test' 'a Play Mode run with a Play Mode start scene set runs (the start scene is cleared for the run and put back), and the run''s assembly with the default --mode edit says to add --mode play' {
+    $dir = Join-Path $projectPath 'Assets\_CliextTests\CliTestPlay'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir 'CliTestPlayMode.asmdef'), '{"name":"CliTestPlayMode","references":["UnityEngine.TestRunner","UnityEditor.TestRunner"],"includePlatforms":[],"overrideReferences":true,"precompiledReferences":["nunit.framework.dll"],"autoReferenced":false,"defineConstraints":["UNITY_INCLUDE_TESTS"]}')
+    [IO.File]::WriteAllText((Join-Path $dir 'CliTestPlayModeTests.cs'), "using System.Collections;`nusing NUnit.Framework;`nusing UnityEngine.TestTools;`npublic class CliTestPlayModeTests { [UnityTest] public IEnumerator OneFrame() { yield return null; Assert.IsTrue(true); } }`n")
+    $setStart = Write-WorkFile 'start-set.cs' 'var path = System.Linq.Enumerable.First(System.Linq.Enumerable.Select(UnityEditor.AssetDatabase.FindAssets("t:SceneAsset", new[] { "Assets" }), UnityEditor.AssetDatabase.GUIDToAssetPath)); UnityEditor.SceneManagement.EditorSceneManager.playModeStartScene = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEditor.SceneAsset>(path); return path;'
+    $readStart = Write-WorkFile 'start-read.cs' 'var s = UnityEditor.SceneManagement.EditorSceneManager.playModeStartScene; return s == null ? "none" : UnityEditor.AssetDatabase.GetAssetPath(s);'
+    $clearStart = Write-WorkFile 'start-clear.cs' 'UnityEditor.SceneManagement.EditorSceneManager.playModeStartScene = null; return "cleared";'
+    try {
+        [void](Compile-AndWait)
+        $wrong = Invoke-Cli @('cliext.test', 'run', '--filter', 'CliTestPlayMode', '--filter-type', 'assembly', '--format', 'json') 120
+        Expect ($wrong.exit -eq 13) "edit mode on a PlayMode assembly: exit $($wrong.exit): $(Short ($wrong.stdout + $wrong.stderr))"
+        Expect ("$($wrong.stderr)" -match 'add --mode play') "the error doesn't say to add --mode play: $(Short $wrong.stderr)"
+        $set = Invoke-Cli @('script', 'eval', '--file', $setStart, '--format', 'json')
+        $scene = "$($set.stdout)".Trim().Trim('"')
+        Expect ($set.exit -eq 0 -and $scene -like 'Assets/*.unity') "setting the start scene: $(Short ($set.stdout + $set.stderr))"
+        $run = Invoke-Cli @('cliext.test', 'run', '--mode', 'play', '--filter', 'CliTestPlayMode', '--filter-type', 'assembly', '--format', 'json') 120
+        Expect ($run.exit -eq 0) "play run: exit $($run.exit): $(Short ($run.stdout + $run.stderr))"
+        Expect ("$($run.json.startSceneCleared)" -eq $scene) "startSceneCleared is '$($run.json.startSceneCleared)', expected '$scene'"
+        $res = Invoke-Cli @('cliext.test', 'result', '--run-id', "$($run.json.runId)", '--wait', 'true', '--timeout', '240', '--format', 'json') 300
+        Expect ($res.exit -eq 0 -and $res.json.status -eq 'completed' -and $res.json.total -eq 1) "result: exit $($res.exit): $(Short ($res.stdout + $res.stderr))"
+        [void](Wait-Editor 120)
+        $after = Invoke-Cli @('script', 'eval', '--file', $readStart, '--format', 'json')
+        $afterScene = "$($after.stdout)".Trim().Trim('"')
+        Expect ($afterScene -eq $scene) "the start scene after the run is '$afterScene', expected '$scene'"
+        "edit-mode hint exit 13; play run $($res.json.status) $($res.json.passed)/$($res.json.total) with start scene $scene cleared and put back"
+    }
+    finally {
+        [void](Invoke-Cli @('script', 'eval', '--file', $clearStart, '--format', 'json'))
+        Remove-Item $dir, "$dir.meta" -Recurse -Force -ErrorAction SilentlyContinue
+        [void](Compile-AndWait)
+    }
+}
+
 # --- cliext.dialogs, cliext.watchdog ----------------------------------------------------------------------------------
 
 Add-Check 'dialogs.log-and-scan' 'cliext.dialogs, cliext.watchdog, cliext.failures' 'the dialog journal and the blocking-call scan answer' {
@@ -775,6 +809,27 @@ Add-Check 'vfx.set' 'cliext.vfx' 'cliext.vfx set changes a slot and a setting; a
     }
     Expect ((Get-VfxSlot (Get-VfxModel $script:vfxIds.burstCount) 'Count') -eq '3') 'Count changed after the failed sets'
     "Count 3, blendMode Alpha; failures: $($seen -join ', ')"
+}
+
+Add-Check 'vfx.system-space' 'cliext.vfx' 'cliext.vfx set --space on a context sets the whole system''s simulation space (inspect shows it on every context of the system); a spawner has none' {
+    Need-VfxIds
+    $r = Invoke-Cli @('cliext.vfx', 'set', '--path', $script:vfxPath, '--id', $script:vfxIds.burstInit, '--space', 'World', '--format', 'json')
+    try {
+        Expect ($r.exit -eq 0) "set --space World: exit $($r.exit): $(Short ($r.stdout + $r.stderr))"
+        $init = "$((Get-VfxModel $script:vfxIds.burstInit).space)"
+        $update = "$((Get-VfxModel $script:vfxIds.burstUpdate).space)"
+        $out = "$((Get-VfxModel $script:vfxIds.burstOut).space)"
+        Expect ($init -eq 'World' -and $update -eq 'World' -and $out -eq 'World') "spaces after set: init '$init', update '$update', output '$out'"
+        $before = Get-VfxHash
+        $f = Invoke-Cli @('cliext.vfx', 'set', '--path', $script:vfxPath, '--id', $script:vfxIds.burstSpawn, '--space', 'World', '--format', 'json')
+        Expect-VfxFailure $f 'has no simulation space' $before 'space on a spawner'
+        $g = Invoke-Cli @('cliext.vfx', 'set', '--path', $script:vfxPath, '--id', $script:vfxIds.burstInit, '--space', 'Sideways', '--format', 'json')
+        Expect-VfxFailure $g 'Local or World' $before 'unknown space'
+        "init, update and output World; spawner refused (exit $($f.exit)); bad name refused (exit $($g.exit))"
+    }
+    finally {
+        [void](Invoke-Cli @('cliext.vfx', 'set', '--path', $script:vfxPath, '--id', $script:vfxIds.burstInit, '--space', 'Local', '--format', 'json'))
+    }
 }
 
 Add-Check 'vfx.link-unlink' 'cliext.vfx' 'cliext.vfx unlink and link a flow link; unlinking a link that is not there, or a link contexts refuse, fails and saves nothing' {
@@ -3288,6 +3343,24 @@ Add-Check 'cm.play-mode' $cmRow 'in Play mode, cameras made with create go live 
     $mode = Invoke-Cli @('script', 'eval', '--file', (Write-WorkFile 'cm-mode.cs' 'var a = UnityEngine.SceneManagement.SceneManager.GetActiveScene(); return (UnityEditor.EditorApplication.isPlaying ? "playing" : "edit") + "|" + a.isDirty + "|" + (UnityEngine.GameObject.Find("CliTestPlayA") == null);'), '--format', 'json')
     Expect ("$($mode.stdout)" -match 'edit\|False\|True') "after Play mode: $(Short $mode.stdout)"
     "live CliTestPlayA, then blending to CliTestPlayB (weight $($brain2.blending.weight), Linear 30s); back in Edit mode, scene clean"
+}
+
+# --- cliext.mppm ------------------------------------------------------------------------------------------------------
+
+# AgentTraining has no Multiplayer Play Mode package, so this checks the answers without it; activating a player
+# (it opens a clone Editor) was checked by hand in a project with the package (0.35.0 release notes).
+$mppmRow = 'cliext.mppm'
+
+Add-Check 'mppm.not-set-up' $mppmRow 'without Multiplayer Play Mode set up, cliext.mppm players, activate and deactivate exit 13 naming the package to add, and change nothing' {
+    $seen = @()
+    foreach ($c in @(@('players'), @('activate', '--player', '2'), @('deactivate', '--player', '2'))) {
+        $r = Invoke-Cli (@('cliext.mppm') + $c + @('--format', 'json'))
+        Expect ($r.exit -eq 13) "$($c[0]): exit $($r.exit), expected 13: $(Short ($r.stdout + $r.stderr))"
+        Expect ("$($r.stderr)" -match 'com\.unity\.multiplayer\.playmode') "$($c[0]): the error doesn't name the package: $(Short $r.stderr)"
+        $seen += "$($c[0]) $($r.exit)"
+    }
+    Expect (-not (Test-Path (Join-Path $projectPath 'ProjectSettings\VirtualProjectsConfig.json'))) 'a Multiplayer Play Mode config file appeared'
+    $seen -join ', '
 }
 
 # --- cliext.urp -------------------------------------------------------------------------------------------------------

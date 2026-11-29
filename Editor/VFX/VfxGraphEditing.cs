@@ -136,6 +136,9 @@ namespace UnityCLIExtensions.VFX
         // ---------------------------------------------------------------------------------------------------------
         // Slots
 
+        /// <summary>A context's simulation space (Local or World), or null for a model that has none.</summary>
+        public string SpaceOf(string id) => Find(id) is VFXContext c && c.spaceable ? c.space.ToString() : null;
+
         /// <summary>Resolves <c>&lt;model id&gt;:&lt;slot&gt;</c>. <paramref name="output"/> picks output slots, else inputs.</summary>
         public VFXSlot FindSlot(string reference, bool output, out VFXModel owner)
         {
@@ -153,16 +156,31 @@ namespace UnityCLIExtensions.VFX
             VFXSlot slot = Match(slots, parts[0]);
             if (slot == null)
                 throw new ArgumentException($"{owner.GetType().Name} has no {(output ? "output" : "input")} slot '{parts[0]}'. It has: " +
-                                            string.Join(", ", slots.Select(s => s.name)));
+                                            string.Join(", ", slots.SelectMany(s => SlotPaths(s, s.name))) + NestedHint(slots));
             for (int i = 1; i < parts.Length; i++)
             {
                 VFXSlot child = Match(slot.children.Cast<VFXSlot>().ToList(), parts[i]);
                 if (child == null)
-                    throw new ArgumentException($"Slot '{slot.name}' has no field '{parts[i]}'. It has: " + string.Join(", ", slot.children.Cast<VFXSlot>().Select(s => s.name)));
+                {
+                    string at = string.Join(".", parts.Take(i));
+                    throw new ArgumentException($"Slot '{at}' has no field '{parts[i]}'. Its paths: " + string.Join(", ", SlotPaths(slot, at)));
+                }
                 slot = child;
             }
             return slot;
         }
+
+        /// <summary>A slot's own path and its fields' dotted paths (arcSphere, arcSphere.sphere, arcSphere.sphere.radius, ...), at most 3 levels down.</summary>
+        internal static IEnumerable<string> SlotPaths(VFXSlot slot, string path, int depth = 0)
+        {
+            yield return path;
+            if (depth >= 3) yield break;
+            foreach (VFXSlot child in slot.children.Cast<VFXSlot>())
+                foreach (string p in SlotPaths(child, path + "." + child.name, depth + 1)) yield return p;
+        }
+
+        private static string NestedHint(IEnumerable<VFXSlot> slots) =>
+            slots.Any(s => s.children.Any()) ? " (a field of a slot is reached with '.', as in the paths listed)" : "";
 
         private static VFXSlot Match(IList<VFXSlot> slots, string name)
         {

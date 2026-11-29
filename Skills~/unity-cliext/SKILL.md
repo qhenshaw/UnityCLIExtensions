@@ -98,7 +98,7 @@ scripts named below are in `{{cliext-tools}}` (`cliext-wait.ps1`, `cliext-run.ps
 |---|---|
 | `cliext` | `status`, `set_agent_mode`; `cliext.setup check/apply/agent` (setup and these agent files) |
 | `cliext.wait`, `cliext.compile`, `cliext.edits` | idle waits, compiles with errors as data, edit batches |
-| `cliext.test` | `affected`, `run`, `result`: runs whose result is their own; an empty filter fails |
+| `cliext.test` | `affected`, `run`, `result`: runs whose result is their own; an empty filter fails; a Play Mode run clears the project's Play Mode start scene for the run (`startSceneCleared`) and puts it back. A Play Mode run still `started` (never `running`) means the Test Runner never began: don't wait it out again |
 | `cliext.eval`, `cliext.playmode` | snippets with `{{placeholders}}`; `wait_until` a game state; `time_scale`; fast Play mode, `check_statics` |
 | `cliext.dialogs`, `cliext.watchdog`, `cliext.failures` | the dialog journal, a scan for blocking dialog calls, the out-of-process watchdog; the local log of failed cliext commands (`log`, `summary`, `clear`), `note` to record a field note, `report` for a bug report zip |
 | `cliext.asset`, `cliext.diff` | `uses` / `used_by` dependencies; snapshot and compare scenes and prefabs |
@@ -111,6 +111,7 @@ scripts named below are in `{{cliext-tools}}` (`cliext-wait.ps1`, `cliext-run.ps
 | `cliext.cinemachine` | `list` (live camera, blends), `create`, `set` (targets, `--rig follow/orbital/thirdperson/lookat/fixed`), `blend` |
 | `cliext.uitk` | UXML/USS `inspect`/`edit`; live `tree`, `query`, `click`, `set_value` |
 | `cliext.urp` | a URP renderer's features: `renderer_features`, `add_renderer_feature --type <class> --set "field=value;..."`, `set_renderer_feature`, `remove_renderer_feature` |
+| `cliext.mppm` | Multiplayer Play Mode: `players` (state of each), `activate --player 2` (opens its clone Editor, waits until Launched), `deactivate`. Test networked play with these, not reflection into MPPM |
 | `cliext.splines` | `list`, `inspect`, `create`, `edit` knots, `sample` (`--count N`: open includes both ends, closed gives t = k/N) |
 | `cliext.addressables` | `status`, `init`, `entries`, `edit`, `build`, `analyze` |
 | `cliext.import`, `cliext.presets` | import settings across folders; default presets per folder and an `audit` |

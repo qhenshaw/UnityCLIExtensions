@@ -95,8 +95,21 @@ namespace UnityCLIExtensions.Assets
 
         private static bool Obsolete(MemberInfo m) => m.GetCustomAttribute<ObsoleteAttribute>() != null;
 
-        /// <summary>The settings a batch can set on <paramref name="t"/>: public writable properties and fields of simple types, by name.</summary>
+        /// <summary>
+        /// The settings a batch can set on <paramref name="t"/>: public writable properties and fields of simple types, by name.
+        /// A TextureImporter also gets the TextureImporterSettings ones it doesn't have as properties (flipbookRows,
+        /// flipbookColumns, cubemapConvolution, ...), read and written through Read/SetTextureSettings.
+        /// </summary>
         internal static SortedDictionary<string, MemberInfo> Settable(Type t)
+        {
+            var result = SettableOn(t);
+            if (typeof(TextureImporter).IsAssignableFrom(t))
+                foreach (var kv in SettableOn(typeof(TextureImporterSettings)))
+                    if (!result.ContainsKey(kv.Key)) result[kv.Key] = kv.Value;
+            return result;
+        }
+
+        private static SortedDictionary<string, MemberInfo> SettableOn(Type t)
         {
             var result = new SortedDictionary<string, MemberInfo>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in t.GetProperties(BindingFlags.Instance | BindingFlags.Public))
@@ -109,8 +122,32 @@ namespace UnityCLIExtensions.Assets
         }
 
         private static Type TypeOf(MemberInfo m) => m is PropertyInfo p ? p.PropertyType : ((FieldInfo)m).FieldType;
-        private static object Get(MemberInfo m, object target) => m is PropertyInfo p ? p.GetValue(target) : ((FieldInfo)m).GetValue(target);
-        private static void Set(MemberInfo m, object target, object value) { if (m is PropertyInfo p) p.SetValue(target, value); else ((FieldInfo)m).SetValue(target, value); }
+        private static bool OnTextureSettings(MemberInfo m, object target) => m.DeclaringType == typeof(TextureImporterSettings) && target is TextureImporter;
+
+        internal static object Get(MemberInfo m, object target)
+        {
+            if (OnTextureSettings(m, target))
+            {
+                var settings = new TextureImporterSettings();
+                ((TextureImporter)target).ReadTextureSettings(settings);
+                target = settings;
+            }
+            return m is PropertyInfo p ? p.GetValue(target) : ((FieldInfo)m).GetValue(target);
+        }
+
+        internal static void Set(MemberInfo m, object target, object value)
+        {
+            if (OnTextureSettings(m, target))
+            {
+                var importer = (TextureImporter)target;
+                var settings = new TextureImporterSettings();
+                importer.ReadTextureSettings(settings);
+                Set(m, settings, value);
+                importer.SetTextureSettings(settings);
+                return;
+            }
+            if (m is PropertyInfo p) p.SetValue(target, value); else ((FieldInfo)m).SetValue(target, value);
+        }
 
         /// <summary>"name=value;..." as pairs; a pair without a name and '=' is invalid usage.</summary>
         internal static List<KeyValuePair<string, string>> Pairs(string set)
@@ -273,7 +310,8 @@ namespace UnityCLIExtensions.Assets
         }
 
         [CliGroupCommand("cliext.import", "Set import settings on every matching asset under --folder (--type Texture2D, Model, AudioClip, ...; --filter *.png), only where they differ, and reimport those. " +
-                                          "--set \"maxTextureSize=1024;mipmapEnabled=false\" takes the importer's own property names (TextureImporter, ModelImporter: globalScale, meshCompression, materialImportMode, animationType, ...). " +
+                                          "--set \"maxTextureSize=1024;mipmapEnabled=false\" takes the importer's own property names (TextureImporter, ModelImporter: globalScale, meshCompression, materialImportMode, animationType, ...); " +
+                                          "a texture also takes TextureImporterSettings fields (flipbookRows and flipbookColumns for a textureShape=Texture2DArray flipbook, cubemapConvolution, ...). " +
                                           "--platform Standalone|Android|iOS|WebGL|... sets a texture platform override (the platform's maxTextureSize, format, compressionQuality, ...). --dry-run true lists the changes only. " +
                                           "All or nothing: every setting is checked on every matching asset first, so an unknown setting or a bad value, or an asset whose importer lacks the setting (narrow with --type or --filter), changes nothing; " +
                                           "if applying fails part-way, the assets already changed get their .meta files back. Exit 13 when the folder is missing or nothing matches, 2 for a bad setting, value, type, platform or a path outside Assets/ or Packages/, 6 when nothing would change.",

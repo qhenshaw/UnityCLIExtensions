@@ -140,6 +140,7 @@ namespace UnityCLIExtensions.VFX
             => RunOps(cmd, path, new[] { new VfxOp { op = "remove", id = id } });
 
         [CliGroupCommand(Group, "Set a model's setting (--setting, such as blendMode or capacity) or an input slot's value (--slot, such as Rate or velocity.y; --space Local|World), " +
+                                "or, with --space and no --slot on a context, the system's simulation space (Local or World; the toggle in the context's header; World for trails and moving emitters), " +
                                 "then save and compile. Values: numbers, true/false, enum names, [x,y,z] vectors and colours, asset paths, [[t,v],...] curves, [[t,r,g,b],...] gradients, JSON.",
             Tags = new[] { "cliext", "vfx" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode Set(
@@ -149,7 +150,7 @@ namespace UnityCLIExtensions.VFX
             [CliArg("setting", "A setting's name")] string setting = "",
             [CliArg("slot", "An input slot's name or path")] string slot = "",
             [CliArg("value", "The value, in one of the formats above (leave out to change only --space)")] string value = null,
-            [CliArg("space", "For a slot: Local, World or None")] string space = "")
+            [CliArg("space", "For a slot: Local, World or None. For a context with no --slot: the system's space, Local or World")] string space = "")
             => RunOps(cmd, path, new[] { new VfxOp { op = "set", id = id, setting = setting, slot = slot, value = value, space = space } });
 
         [CliGroupCommand(Group, "Link two contexts (flow: --from and --to are context ids) or an output slot to an input slot (data: <id>:<slot>), then save and compile.",
