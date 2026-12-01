@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using UnityEditor;
 using UnityEditor.VFX;
 using UnityEngine;
 using UnityEngine.VFX;
@@ -79,6 +81,9 @@ namespace UnityCLIExtensions.VFX
         {
             failedAt = -1;
             error = null;
+#if !CLIEXT_VFX_GRAPH_17_6_OR_NEWER
+            if (!TryOnCopy(doc, ops, out failedAt, out error)) return false;
+#endif
             using var rollback = AssetRollback.Begin(new[] { doc.path });
             var aliases = new Dictionary<string, VFXModel>();
             for (int i = 0; i < ops.Count; i++)
@@ -90,16 +95,58 @@ namespace UnityCLIExtensions.VFX
                     error = e is ArgumentException ? e.Message : e.ToString();
                     results.Clear();
                     rollback.Rollback();
+#if CLIEXT_VFX_GRAPH_17_6_OR_NEWER
                     // A structure change (remove, or a setting that rebuilds slots) re-registers the graph's sub-assets
                     // in memory at once, so a removed model stops being part of the asset and unloading can't bring it
                     // back: the next save would drop it. Forget the in-memory resource, as the VFX Graph window's
                     // Discard Changes does, so the next access loads the graph from the file the rollback restored.
+                    // Older versions have no ForgetAtPath: there, TryOnCopy has already caught the failure.
                     VisualEffectResource.ForgetAtPath(doc.path);
+#endif
                     return false;
                 }
             }
             return true;
         }
+
+#if !CLIEXT_VFX_GRAPH_17_6_OR_NEWER
+        /// <summary>
+        /// Before VFX Graph 17.6 (Unity 6.6), nothing brings back a model that a failed batch removed in memory: not
+        /// unloading, reimporting or DeleteAtPath, and the graph's own Restore gives it a new id. So the ops run on a
+        /// temporary copy first (it keeps every model's id), and a batch that fails there never touches the graph.
+        /// </summary>
+        private static bool TryOnCopy(VfxGraphDocument doc, IReadOnlyList<VfxOp> ops, out int failedAt, out string error)
+        {
+            failedAt = -1;
+            error = null;
+            // Unsaved edits are saved first, as AssetRollback.Begin does: the copy is made from the file.
+            if (EditorUtility.IsDirty(doc.graph) || EditorUtility.IsDirty(doc.resource)) doc.resource.WriteAssetWithSubAssets();
+
+            // In the same folder, so paths relative to the graph (a Custom HLSL include) still work.
+            string folder = doc.path.Substring(0, doc.path.LastIndexOf('/'));
+            string copy = $"{folder}/CliExtCheck_{Guid.NewGuid():N}{Path.GetExtension(doc.path)}";
+            int op = 0;
+            try
+            {
+                if (!AssetDatabase.CopyAsset(doc.path, copy))
+                    throw new ArgumentException($"Couldn't copy {doc.path} to check the ops on the copy first.");
+                VfxGraphDocument copied = VfxGraphDocument.Open(copy);
+                var aliases = new Dictionary<string, VFXModel>();
+                for (; op < ops.Count; op++) Apply(copied, ops[op], aliases);
+                return true;
+            }
+            catch (Exception e)
+            {
+                failedAt = op;
+                error = (e is ArgumentException ? e.Message : e.ToString()).Replace(copy, doc.path);
+                return false;
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(copy);
+            }
+        }
+#endif
 
         public static object Apply(VfxGraphDocument doc, VfxOp op, Dictionary<string, VFXModel> aliases)
         {

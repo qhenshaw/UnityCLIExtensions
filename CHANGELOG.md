@@ -1,6 +1,11 @@
 # Changelog
 All notable changes to Unity CLI Extensions. Versions are git tags: install one with `https://github.com/qhenshaw/UnityCLIExtensions.git#<version>`.
 
+## 0.36.1
+Compiles on Unity 6.5 again. On 6.6, 229 EditMode tests and the 22 `cliext-clitest.ps1` checks of the changed groups (vfx, xcut, env) pass. On 6000.5.8f1, the compile and a failed `cliext.vfx edit` batch were checked by hand.
+- The package compiles on Unity 6.5 (VFX Graph 17.5) again. `VisualEffectResource.ForgetAtPath`, which a failed `cliext.vfx` batch uses to discard its changes, only exists from VFX Graph 17.6 (Unity 6.6).
+- On VFX Graph before 17.6, `cliext.vfx` edits run on a temporary copy next to the graph first, and a batch that fails there never touches the graph. Without `ForgetAtPath`, a model that a failed batch removed stayed missing in memory, and the next good edit saved the graph without it. Unsaved changes are saved first, as before. Edits take a little longer there (a 475 KB graph: 2.7 s for a good edit in all); 6.6 is unchanged.
+
 ## 0.36.0
 Bug reports that start from the last one, and capped logs. 229 EditMode tests pass, and the 27 `cliext-clitest.ps1` checks of the changed groups (failures, dialogs, watchdog, test, xcut, env) pass.
 - Bug reports can cover only what is new. Every report records when it was made (`Library/CLIExtensions/last-report.txt`), and `cliext-report.ps1 -SinceLast` (or `cliext.failures report --since-last true`) starts the next one there: failures, field notes, dialog entries and transcript tool calls from before it are left out of the zip, so a second report doesn't repeat the first. `-Since` / `--since` take an exact start. Tools > CLI Extensions > Create Bug Report now does this by itself; a project's first report covers 14 days. Nothing is deleted. `cliext-field-report.ps1` takes `-Since` too.
