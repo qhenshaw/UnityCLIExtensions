@@ -923,6 +923,21 @@ the Editor's MultiplayerModule by reflection; if a Unity version changes it, the
 
 `--player` takes the number or the name. Without the package set up, every command exits 13 and names the package.
 
+## RenderDoc frame captures
+With [RenderDoc](https://renderdoc.org) installed, `cliext.renderdoc` captures a frame and reads it without the
+RenderDoc UI:
+
+- `cliext.renderdoc status`: whether this Editor can load RenderDoc, whether it is installed and loaded, the
+  `qrenderdoc` replay tool, the capture folder and the latest captures.
+- `cliext.renderdoc load`: loads RenderDoc, as the Game view's Load RenderDoc does; the graphics device reloads after
+  the reply. Where the running Editor can't load it (status says `supported: false`, as on Direct3D 12), start the
+  Editor with it: `unity projects open <project> --args -load-renderdoc`.
+- `cliext.renderdoc capture [--view game|scene] [--output frame.rdc]`: one frame of the Game view (in Play mode for the
+  running game) or the Scene view.
+- `cliext.renderdoc analyze --capture frame.rdc`: replays the capture headlessly with `qrenderdoc --python` and
+  `Tools~/cliext-renderdoc-analyze.py`: total GPU time, draws and triangles; each pass with its GPU time, draws,
+  triangles and targets; shadow passes; the costliest draws; and quad overdraw of the main passes, with images.
+
 ## Agent files: the skills and CLAUDE.md
 The package ships Claude Code skills in `Skills~/`:
 - `unity-cliext`: when to reach for the Editor, the compile-wait-test loop, the rules (no sleep-polling, dialogs,

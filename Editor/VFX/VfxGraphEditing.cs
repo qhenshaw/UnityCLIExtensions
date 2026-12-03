@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.VFX;
 using UnityEngine;
@@ -155,8 +156,13 @@ namespace UnityCLIExtensions.VFX
             string[] parts = slotPath.Trim().Split('.');
             VFXSlot slot = Match(slots, parts[0]);
             if (slot == null)
+            {
+                if (slots.Count == 0)
+                    throw new ArgumentException($"{owner.GetType().Name} has no {(output ? "output" : "input")} slots" +
+                                                (!output && owner is VFXParameter ? "; set a parameter's default value with slot \"value\" (or no slot)." : "."));
                 throw new ArgumentException($"{owner.GetType().Name} has no {(output ? "output" : "input")} slot '{parts[0]}'. It has: " +
                                             string.Join(", ", slots.SelectMany(s => SlotPaths(s, s.name))) + NestedHint(slots));
+            }
             for (int i = 1; i < parts.Length; i++)
             {
                 VFXSlot child = Match(slot.children.Cast<VFXSlot>().ToList(), parts[i]);
@@ -261,10 +267,32 @@ namespace UnityCLIExtensions.VFX
             if (matches.Count == 1) return matches[0];
             if (matches.Count > 1)
                 throw new ArgumentException($"'{type}' matches {matches.Count} {kind}s: {string.Join(", ", matches.Take(12).Select(m => m.Key))}. Pass the full category/name.");
-            var close = all.Where(e => e.Key.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0).Take(12).Select(e => e.Key).ToList();
+            var close = ClosestKeys(all, t);
             throw new ArgumentException($"No {kind} called '{type}'." + (close.Count > 0
                 ? " Did you mean: " + string.Join(", ", close)
                 : $" Find the key with cliext.vfx types --kind {kind} --filter <part of the name>."));
+        }
+
+        /// <summary>
+        /// Keys that hold <paramref name="query"/> as a substring; failing that, the keys holding every word of it in
+        /// any order (so 'Set Position Shape AABox' finds 'Set Position (Shape: AABox)'); failing that, the keys that
+        /// share the most words with it, at least half of them.
+        /// </summary>
+        internal static List<string> ClosestKeys(IReadOnlyList<LibraryEntry> all, string query)
+        {
+            var close = all.Where(e => e.Key.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0).Take(12).Select(e => e.Key).ToList();
+            if (close.Count > 0) return close;
+            string[] words = Regex.Split(query.ToLowerInvariant(), "[^a-z0-9]+").Where(w => w.Length > 0).Distinct().ToArray();
+            if (words.Length == 0) return close;
+            int Shared(LibraryEntry e)
+            {
+                string key = e.Key.ToLowerInvariant();
+                return words.Count(w => key.Contains(w));
+            }
+            var scored = all.Select(e => (e.Key, n: Shared(e))).Where(x => x.n * 2 >= words.Length && x.n > 0).ToList();
+            if (scored.Count == 0) return close;
+            int best = scored.Max(x => x.n);
+            return scored.Where(x => x.n == best).Select(x => x.Key).Distinct().OrderBy(k => k.Length).Take(12).ToList();
         }
 
         // ---------------------------------------------------------------------------------------------------------

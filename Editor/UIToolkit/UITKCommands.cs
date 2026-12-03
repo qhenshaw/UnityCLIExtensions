@@ -38,6 +38,10 @@ namespace UnityCLIExtensions.UIToolkit
         public string properties;
         /// <summary>For set_rule: replace the rule's properties instead of merging.</summary>
         public bool replace;
+        /// <summary>For set_rule on a new rule: put it right after the rule with this selector (default: the end of the file).</summary>
+        public string after;
+        /// <summary>For set_rule and remove_property: "compact" (one line) or "expanded" (a property per line); default: the rule's own style, or for a new rule the file's.</summary>
+        public string style;
     }
 
     [Serializable]
@@ -355,13 +359,13 @@ namespace UnityCLIExtensions.UIToolkit
             if (crlf) output = output.Replace("\n", "\r\n");
 
             bool imported = path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase);
-            File.WriteAllText(full, output, new UTF8Encoding(false));
+            WriteText(full, output);
             if (!imported) { outcome.saved = true; return outcome; }
             var after = Import(path);
             if (after.Count == 0) { outcome.saved = true; CheckStyleLinks(outcome, path, uss, output); return outcome; }
 
             // Something to report: put the old text back, and see which messages the file already had.
-            File.WriteAllText(full, original, new UTF8Encoding(false));
+            WriteText(full, original);
             var baseline = new HashSet<string>(Import(path).Select(Normalize));
             var added = after.Where(m => !baseline.Contains(Normalize(m))).ToList();
             if (added.Count > 0)
@@ -370,11 +374,31 @@ namespace UnityCLIExtensions.UIToolkit
                 outcome.import = added.Select(OneLine).ToList();
                 return outcome;
             }
-            File.WriteAllText(full, output, new UTF8Encoding(false));
+            WriteText(full, output);
             outcome.import = Import(path).Select(OneLine).ToList();
             outcome.saved = true;
             CheckStyleLinks(outcome, path, uss, output);
             return outcome;
+        }
+
+        /// <summary>
+        /// Writes <paramref name="text"/> (UTF-8, no BOM), retrying for up to about 2 s while Windows reports the file
+        /// in use: right after a compile is queued the importer can hold a mapped section of a .uss open (error 1224),
+        /// or another process a lock on it (32, 33).
+        /// </summary>
+        internal static void WriteText(string full, string text)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try { File.WriteAllText(full, text, new UTF8Encoding(false)); return; }
+                catch (IOException e) when (attempt < 20 && IsFileInUse(e)) { System.Threading.Thread.Sleep(100); }
+            }
+        }
+
+        internal static bool IsFileInUse(IOException e)
+        {
+            int code = e.HResult & 0xFFFF;
+            return code == 1224 || code == 32 || code == 33 || e.Message.Contains("1224");
         }
 
         /// <summary>
@@ -490,6 +514,10 @@ namespace UnityCLIExtensions.UIToolkit
                         // Built-in controls live in UnityEngine.UIElements; use the document's prefix for it if it has one.
                         XNamespace ns = doc.Root.Attributes().Where(a => a.IsNamespaceDeclaration && a.Value == UiNamespace).Select(a => (XNamespace)a.Value).FirstOrDefault() ?? doc.Root.Name.Namespace;
                         name = ns + type;
+                        // A project's own element ([UxmlElement] class, or an older UxmlFactory one) is written by its
+                        // full name, <Game.UI.MapStack />, as UI Builder does: by namespace and name, or by bare name
+                        // when only one custom element has it.
+                        if (CustomElementName(type) is string full) name = XNamespace.None + full;
                     }
                     CheckElementType(name);
                     var e = new XElement(name);
@@ -551,6 +579,24 @@ namespace UnityCLIExtensions.UIToolkit
 
         private static readonly string[] s_UxmlKeywords = { "Instance", "Template", "Style", "AttributeOverrides", "UXML" };
 
+        /// <summary>
+        /// The UXML name of a custom element outside UnityEngine.UIElements that <paramref name="type"/> names (by full
+        /// name, or by bare name when exactly one such type has it and no built-in does), else null.
+        /// </summary>
+        internal static string CustomElementName(string type)
+        {
+            if (string.IsNullOrWhiteSpace(type) || s_UxmlKeywords.Contains(type)) return null;
+            var all = TypeCache.GetTypesDerivedFrom<VisualElement>();
+            var custom = all.Where(t => !t.IsAbstract && !t.IsGenericTypeDefinition && t.Namespace != UiNamespace && !string.IsNullOrEmpty(t.FullName)).ToList();
+            string Full(Type t) => t.FullName.Replace('+', '.');
+            var exact = custom.FirstOrDefault(t => Full(t) == type);
+            if (exact != null) return Full(exact);
+            if (type.Contains('.')) return null;
+            if (type == nameof(VisualElement) || all.Any(t => t.Namespace == UiNamespace && t.Name == type)) return null;
+            var byName = custom.Where(t => t.Name == type).ToList();
+            return byName.Count == 1 ? Full(byName[0]) : null;
+        }
+
         /// <summary>Throws, with "Did you mean", when no VisualElement type answers to the UXML element name.</summary>
         internal static void CheckElementType(XName name)
         {
@@ -609,8 +655,27 @@ namespace UnityCLIExtensions.UIToolkit
             return rules;
         }
 
-        private static string RenderRule(string selector, IEnumerable<KeyValuePair<string, string>> props) =>
-            selector + " {\n" + string.Concat(props.Select(p => $"    {p.Key}: {p.Value};\n")) + "}";
+        private static string RenderRule(string selector, IEnumerable<KeyValuePair<string, string>> props, bool compact = false) =>
+            compact
+                ? selector + " { " + string.Join(" ", props.Select(p => $"{p.Key}: {p.Value};")) + " }"
+                : selector + " {\n" + string.Concat(props.Select(p => $"    {p.Key}: {p.Value};\n")) + "}";
+
+        /// <summary>Whether a rule's text sits on one line.</summary>
+        private static bool IsCompact(string text, UssRule rule) => text.Substring(rule.start, rule.length).IndexOf('\n') < 0;
+
+        /// <summary>
+        /// The style a rendered rule takes: <paramref name="style"/> when given; else the rule's own; else, for a new
+        /// rule, the style most of the file's rules are written in.
+        /// </summary>
+        private static bool CompactStyle(string style, string text, UssRule rule, List<UssRule> rules)
+        {
+            string s = (style ?? "").Trim().ToLowerInvariant();
+            if (s == "compact") return true;
+            if (s == "expanded") return false;
+            if (s.Length > 0) throw new ArgumentException($"style '{style}': use compact (one line) or expanded (a property per line).");
+            if (rule != null) return IsCompact(text, rule);
+            return rules.Count > 0 && rules.Count(r => IsCompact(text, r)) * 2 > rules.Count;
+        }
 
         internal static string ApplyUss(string text, UxmlOp op, string path, out object result)
         {
@@ -642,9 +707,22 @@ namespace UnityCLIExtensions.UIToolkit
                         int at = props.FindIndex(p => p.Key == k);
                         if (at >= 0) props[at] = new KeyValuePair<string, string>(k, v); else props.Add(new KeyValuePair<string, string>(k, v));
                     }
-                    string rendered = RenderRule(selector, props);
-                    result = new { op = "set_rule", selector, properties = props.Count, created = rule == null };
-                    return rule == null ? text.TrimEnd() + "\n\n" + rendered + "\n" : text.Substring(0, rule.start) + rendered + text.Substring(rule.start + rule.length);
+                    bool compact = CompactStyle(op.style, text, rule, rules);
+                    string rendered = RenderRule(selector, props, compact);
+                    UssRule anchor = null;
+                    if (!string.IsNullOrWhiteSpace(op.after))
+                    {
+                        string afterSelector = Regex.Replace(op.after.Trim(), @"\s+", " ");
+                        if (rule != null) throw new ArgumentException($"after places a new rule, and '{selector}' is already there: remove it first (remove_rule), then set_rule with after.");
+                        anchor = rules.FirstOrDefault(r => r.selector == afterSelector)
+                                 ?? throw new ArgumentException($"after: no rule '{afterSelector}' in the style sheet." + AnimationErrors.Hint(afterSelector, rules.Select(r => r.selector), "Rules", InspectHint(path)));
+                    }
+                    result = new { op = "set_rule", selector, properties = props.Count, created = rule == null, after = anchor?.selector, style = compact ? "compact" : "expanded" };
+                    if (rule != null) return text.Substring(0, rule.start) + rendered + text.Substring(rule.start + rule.length);
+                    if (anchor == null) return text.TrimEnd() + (compact && rules.Count > 0 && IsCompact(text, rules.Last()) ? "\n" : "\n\n") + rendered + "\n";
+                    // Right after the anchor rule: on the next line in a compact run, after a blank line otherwise.
+                    int end = anchor.start + anchor.length;
+                    return text.Substring(0, end) + (compact ? "\n" : "\n\n") + rendered + text.Substring(end);
                 }
                 case "remove_rule":
                 {
@@ -662,7 +740,7 @@ namespace UnityCLIExtensions.UIToolkit
                             throw new ArgumentException($"Rule '{selector}' has no property '{n}'." + AnimationErrors.Hint(n, rule.properties.Select(p => p.Key), "Properties", InspectHint(path)));
                     var props = rule.properties.Where(p => !names.Contains(p.Key)).ToList();
                     result = new { op = "remove_property", selector, removed = rule.properties.Count - props.Count };
-                    return text.Substring(0, rule.start) + RenderRule(selector, props) + text.Substring(rule.start + rule.length);
+                    return text.Substring(0, rule.start) + RenderRule(selector, props, CompactStyle(op.style, text, rule, rules)) + text.Substring(rule.start + rule.length);
                 }
             }
         }
@@ -673,8 +751,9 @@ namespace UnityCLIExtensions.UIToolkit
         private const string LiveHelp = "Add a UIDocument with Panel Settings and a Source Asset to the scene, or enter Play mode first (editor.playmode start).";
 
         /// <summary>The UIDocuments with a live panel; not found, naming the documents there are, when --document names none of them.</summary>
-        private static List<(string name, VisualElement root)> Roots(string document)
+        private static List<(string name, VisualElement root)> Roots(string document, string window = null)
         {
+            if (!string.IsNullOrWhiteSpace(window)) return WindowRoots(window);
             var all = UnityEngine.Object.FindObjectsByType<UIDocument>(FindObjectsInactive.Exclude)
                 .Where(d => d.rootVisualElement != null && d.rootVisualElement.panel != null)
                 .Select(d => (d.name, d.rootVisualElement)).OrderBy(d => d.name, StringComparer.Ordinal).ToList();
@@ -684,6 +763,43 @@ namespace UnityCLIExtensions.UIToolkit
             if (one.Count == 0)
                 throw new AnimNotFoundException($"No active UIDocument on a GameObject named '{document.Trim()}'." + AnimationErrors.Hint(document, all.Select(d => d.name), "Documents", "cliext.uitk tree"));
             return one;
+        }
+
+        /// <summary>
+        /// The root of each open EditorWindow whose title or class name is <paramref name="window"/> (case ignored; a
+        /// class name may carry its namespace), laid out so element rects are real: a window that hasn't painted yet
+        /// has NaN rects until its panel lays out.
+        /// </summary>
+        internal static List<(string name, VisualElement root)> WindowRoots(string window)
+        {
+            string want = window.Trim();
+            var open = Resources.FindObjectsOfTypeAll<EditorWindow>().Where(w => w != null && w.rootVisualElement != null).ToList();
+            bool Named(EditorWindow w) =>
+                string.Equals(w.titleContent?.text?.Trim(), want, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(w.GetType().Name, want, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(w.GetType().FullName, want, StringComparison.OrdinalIgnoreCase);
+            var hits = open.Where(Named).ToList();
+            if (hits.Count == 0)
+            {
+                var names = open.Select(w => string.IsNullOrWhiteSpace(w.titleContent?.text) ? w.GetType().Name : $"{w.titleContent.text.Trim()} ({w.GetType().Name})").Distinct().OrderBy(n => n);
+                throw new AnimNotFoundException($"No open EditorWindow titled or of type '{want}'. Open windows: {string.Join(", ", names)}. Open it first (its menu item, or EditorWindow.GetWindow in cliext.eval).");
+            }
+            foreach (var w in hits) LayOut(w);
+            return hits.Select(w => ($"{(string.IsNullOrWhiteSpace(w.titleContent?.text) ? w.GetType().Name : w.titleContent.text.Trim())} ({w.GetType().Name})", w.rootVisualElement)).ToList();
+        }
+
+        /// <summary>Repaints the window and runs its panel's layout now, so worldBound is set before a query or click.</summary>
+        private static void LayOut(EditorWindow w)
+        {
+            try
+            {
+                w.Repaint();
+                var panel = w.rootVisualElement.panel;
+                if (panel == null) return;
+                const BindingFlags F = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                panel.GetType().GetMethod("ValidateLayout", F, null, Type.EmptyTypes, null)?.Invoke(panel, null);
+            }
+            catch (Exception) { /* rects may stay NaN; the click still reaches the element */ }
         }
 
         private static string TypeName(VisualElement e) => e.GetType().Name;
@@ -762,10 +878,10 @@ namespace UnityCLIExtensions.UIToolkit
         }
 
         /// <summary>The live elements matching <paramref name="selector"/>; not found, saying which part the tree lacks, when none do.</summary>
-        private static List<(string doc, VisualElement e)> QueryLive(string document, string selector)
+        private static List<(string doc, VisualElement e)> QueryLive(string document, string selector, string window = null)
         {
             var sel = new UITKSelector(selector);
-            var roots = Roots(document);
+            var roots = Roots(document, window);
             var found = new List<(string, VisualElement)>();
             foreach (var (name, root) in roots)
                 found.AddRange(sel.Match(root, e => e.Children(), e => e.parent, TypeName, e => e.name, e => e.GetClasses()).Select(e => (name, e)));
@@ -794,33 +910,35 @@ namespace UnityCLIExtensions.UIToolkit
         }
 
         [CliGroupCommand(Group, "The live visual tree of the UIDocuments in the open scenes (--document narrows to one): each element's type, name, classes, text or value, screen rect, " +
-                                "and whether it is hidden or disabled. --depth limits the depth. Works in Edit mode too, for documents with a live panel.",
+                                "and whether it is hidden or disabled. --depth limits the depth. Works in Edit mode too, for documents with a live panel. --window reads an open EditorWindow instead (its title or class name).",
             Name = "tree", Tags = new[] { "cliext", "ui" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode Tree(
             CommandContext cmd,
             [CliArg("document", "The UIDocument's GameObject")] string document = "",
+            [CliArg("window", "An open EditorWindow (its title or class name) instead of the game's UIDocuments: its rootVisualElement")] string window = "",
             [CliArg("depth", "How deep to go (0: the roots only)")] int depth = 8)
         {
             if (depth < 0) { cmd.Fail($"--depth must be 0 or more, not {depth}."); return ExitCode.InvalidUsage; }
             try
             {
-                foreach (var (name, root) in Roots(document)) cmd.Result.WriteRecord(new { document = name, tree = DescribeLive(root, depth) });
+                foreach (var (name, root) in Roots(document, window)) cmd.Result.WriteRecord(new { document = name, tree = DescribeLive(root, depth) });
                 return ExitCode.Success;
             }
             catch (ArgumentException e) { return LiveFail(cmd, e); }
         }
 
         [CliGroupCommand(Group, "Find live elements by selector (Type, #name, .class, combined and nested: \"#menu > Button.primary\") in the UIDocuments; each with its path, text or value, rect and state. " +
-                                "No match exits 13 naming the part the tree lacks.",
+                                "No match exits 13 naming the part the tree lacks. --window searches an open EditorWindow instead of the UIDocuments.",
             Name = "query", Tags = new[] { "cliext", "ui" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode Query(
             CommandContext cmd,
             [CliArg("selector", "The selector", Required = true)] string selector,
-            [CliArg("document", "The UIDocument's GameObject")] string document = "")
+            [CliArg("document", "The UIDocument's GameObject")] string document = "",
+            [CliArg("window", "An open EditorWindow (its title or class name) instead of the game's UIDocuments: its rootVisualElement")] string window = "")
         {
             try
             {
-                foreach (var (doc, e) in QueryLive(document, selector))
+                foreach (var (doc, e) in QueryLive(document, selector, window))
                     cmd.Result.WriteRecord(new { document = doc, path = PathOf(e), element = DescribeLive(e, 0) });
                 return ExitCode.Success;
             }
@@ -866,17 +984,18 @@ namespace UnityCLIExtensions.UIToolkit
         }
 
         [CliGroupCommand(Group, "Click the first element matching the selector, as a submit from navigation does: a Button (or the Button it is inside) runs its clicked handlers, " +
-                                "and ClickEvent callbacks on the element and its parents run. Fails on a disabled or hidden element, and on one nothing would answer. Use in Play mode.",
+                                "and ClickEvent callbacks on the element and its parents run. Fails on a disabled or hidden element, and on one nothing would answer. Use in Play mode, or with --window on an open EditorWindow (an editor tool's UI) in Edit mode too.",
             Name = "click", Tags = new[] { "cliext", "ui" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode Click(
             CommandContext cmd,
             [CliArg("selector", "Selector for the element: Type, #name, .class, combined and nested (\"#menu > Button.primary\")", Required = true)] string selector,
-            [CliArg("document", "The UIDocument's GameObject")] string document = "")
+            [CliArg("document", "The UIDocument's GameObject")] string document = "",
+            [CliArg("window", "An open EditorWindow (its title or class name) instead of the game's UIDocuments: its rootVisualElement")] string window = "")
         {
-            if (!NeedPlayMode(cmd, "click")) return ExitCode.Failed;
+            if (string.IsNullOrWhiteSpace(window) && !NeedPlayMode(cmd, "click")) return ExitCode.Failed;
             try
             {
-                var match = QueryLive(document, selector);
+                var match = QueryLive(document, selector, window);
                 var e = match[0].e;
                 // A Label or icon inside a Button clicks the Button.
                 var button = e as Button ?? e.GetFirstAncestorOfType<Button>();
@@ -911,18 +1030,19 @@ namespace UnityCLIExtensions.UIToolkit
         }
 
         [CliGroupCommand(Group, "Set the value of the first matching field (TextField, Toggle, Slider, DropdownField, ... anything with a value) or a Label's text; the field sends its change event. " +
-                                "Fails on an element with no value (use click for a Button), a value the field can't take (out of a slider's range, not a dropdown choice), a disabled field, or the value it already has. Returns matches (how many elements the selector matched) and warns, naming them, when it is more than one. Use in Play mode.",
+                                "Fails on an element with no value (use click for a Button), a value the field can't take (out of a slider's range, not a dropdown choice), a disabled field, or the value it already has. Returns matches (how many elements the selector matched) and warns, naming them, when it is more than one. Use in Play mode, or with --window on an open EditorWindow in Edit mode too.",
             Name = "set_value", Tags = new[] { "cliext", "ui" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode SetValue(
             CommandContext cmd,
             [CliArg("selector", "Selector for the element: Type, #name, .class, combined and nested (\"#menu > Button.primary\")", Required = true)] string selector,
             [CliArg("value", "The value as the field takes it: text, a number, true/false, or a dropdown choice", Required = true)] string value,
-            [CliArg("document", "The UIDocument's GameObject")] string document = "")
+            [CliArg("document", "The UIDocument's GameObject")] string document = "",
+            [CliArg("window", "An open EditorWindow (its title or class name) instead of the game's UIDocuments: its rootVisualElement")] string window = "")
         {
-            if (!NeedPlayMode(cmd, "set_value")) return ExitCode.Failed;
+            if (string.IsNullOrWhiteSpace(window) && !NeedPlayMode(cmd, "set_value")) return ExitCode.Failed;
             try
             {
-                var match = QueryLive(document, selector);
+                var match = QueryLive(document, selector, window);
                 var e = match[0].e;
                 string before = TextOf(e);
                 if (HasValue(e))

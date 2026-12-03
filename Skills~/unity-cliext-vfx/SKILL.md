@@ -70,6 +70,10 @@ Confirm a texture's flipbook grid before using it as one; a wrong grid shows hal
 
 Slots inside a slot are reached with dots: `arcSphere.sphere.radius`. A slot that isn't found lists every path.
 
+In an ops file, `value` can be plain JSON (`[[0,1],[1,0]]`, `[0.5,0.75,1,1]`, `120`) or the same text in a string.
+A graph parameter (blackboard property) has no input slots: set its default value with `set` and no slot (or slot
+`value`), e.g. `{"op":"set","id":"$color","value":[1,0.5,0.2,1]}`. Its `o` slot is the output that feeds other nodes.
+
 ## Simulation space
 
 A new system simulates in **Local** space: every particle moves with the VisualEffect. That is right for an effect
@@ -78,6 +82,14 @@ set the system to **World** so particles stay where they were born; in Local a p
 emitter and draws nothing. Set it on any context of the system with no slot:
 `{"op":"set","id":"$init","space":"World"}` (or `cliext.vfx set --id <context> --space World`). `inspect` shows each
 context's `space`. Check it whenever an effect follows its emitter in a way it shouldn't, or a trail shows nothing.
+
+## Asset settings
+
+Culling, update mode, pre-warm, the initial event, motion vectors and instancing belong to the asset, not a model:
+`cliext.vfx asset_settings --path <graph>` lists them (so does `inspect`, as `assetSettings`), and
+`--set "cullingFlags=CullNone"` changes them. The default `CullDefault` simulates only while the effect is visible,
+so a long-lived effect (a portal, an aura, ambient smoke) that starts off camera is empty when it comes into view:
+use `CullNone`, or pre-warm it (`preWarmTotalTime=2`) so it is full when it starts.
 
 ## C# side
 

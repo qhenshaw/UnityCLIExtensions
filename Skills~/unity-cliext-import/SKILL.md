@@ -21,6 +21,9 @@ unity command cliext.import batch --folder <folder> --type Texture2D --set "maxT
   An unknown name or enum value exits 2 with "Did you mean" and the valid names: use that list, don't guess twice.
   A texture also takes the TextureImporterSettings fields it has no property for, in the same list
   (`textureShape=Texture2DArray;flipbookRows=4;flipbookColumns=4` turns a flipbook sheet into a texture array).
+- A setting that holds an asset takes the asset's path; a sub-asset takes its file's path. For a humanoid clip
+  model that uses another model's rig: `--set "animationType=Human;sourceAvatar=Assets/Characters/Hero.fbx"` (Copy
+  From Other Avatar, with Hero's Avatar). `null` clears it.
 - Subfolders are included. `--filter` matches the file name only (`*.png`, `Hero_*`), never a path.
 - A mixed folder fails as a whole when one importer type lacks a setting: add `--type Texture2D` (or `Model`,
   `AudioClip`) or `--filter`. `--platform Android|iOS|WebGL|Standalone|...` writes that platform's override and turns

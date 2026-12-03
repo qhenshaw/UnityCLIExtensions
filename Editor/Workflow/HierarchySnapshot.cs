@@ -189,11 +189,16 @@ namespace UnityCLIExtensions
                 Snapshot before = Capture(temp);
                 before.assetPath = scenePath;
                 Snapshot after = Capture(scenePath);
-                return Diff(before, after).Select(c => new SaveChange
+                var changes = Diff(before, after).Select(c => new SaveChange
                 {
                     change = c.change, @object = c.@object, component = c.component, property = c.property, before = c.before, after = c.after,
                     drivenBy = c.change == "property-changed" && brains.Contains(c.@object) && IsBrainProperty(c.component, c.property) ? "CinemachineBrain" : null
                 }).ToList();
+                // Opening the file's copy runs OnValidate, which can clamp a value to what memory already holds (a
+                // CinemachineCamera's lens), so the snapshots agree though the save rewrites it. Compare the text too.
+                try { changes.AddRange(SerializedOnlyChanges(scenePath, $"{tempDir}/{Guid.NewGuid():N}-memory.unity", after, changes)); }
+                catch (Exception e) when (!(e is OutOfMemoryException)) { /* the snapshot diff still stands */ }
+                return changes;
             }
             finally
             {
@@ -201,6 +206,79 @@ namespace UnityCLIExtensions
                 AssetDatabase.DeleteAsset(temp);
                 if (AssetDatabase.IsValidFolder(tempDir) && AssetDatabase.FindAssets("", new[] { tempDir }).Length == 0) AssetDatabase.DeleteAsset(tempDir);
             }
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex s_YamlHeader =
+            new System.Text.RegularExpressions.Regex(@"^--- !u!(\d+) &(-?\d+)[^\n]*$", System.Text.RegularExpressions.RegexOptions.Multiline);
+
+        /// <summary>The YAML documents of a Unity text asset, by local file id: their lines after the header.</summary>
+        internal static Dictionary<string, string[]> YamlBlocks(string text)
+        {
+            var blocks = new Dictionary<string, string[]>();
+            text = text.Replace("\r\n", "\n");
+            var headers = s_YamlHeader.Matches(text);
+            for (int i = 0; i < headers.Count; i++)
+            {
+                int start = headers[i].Index + headers[i].Length;
+                int end = i + 1 < headers.Count ? headers[i + 1].Index : text.Length;
+                blocks[headers[i].Groups[2].Value] = text.Substring(start, end - start).Split('\n').Select(l => l.TrimEnd()).Where(l => l.Length > 0).ToArray();
+            }
+            return blocks;
+        }
+
+        /// <summary>
+        /// Changes the save writes that <paramref name="known"/> doesn't show: the scene in memory is saved as a copy,
+        /// and every scene object or component whose YAML differs from the file, with no change listed for it, comes
+        /// back as <c>serialized-changed</c> with the differing fields and their lines in the file and in the save.
+        /// </summary>
+        internal static List<SaveChange> SerializedOnlyChanges(string scenePath, string copyPath, Snapshot memory, List<SaveChange> known)
+        {
+            var result = new List<SaveChange>();
+            Scene scene = SceneManager.GetSceneByPath(scenePath);
+            if (!scene.IsValid() || !scene.isLoaded) return result;
+            try
+            {
+                if (!EditorSceneManager.SaveScene(scene, copyPath, true) || !File.Exists(copyPath)) return result;
+                var disk = YamlBlocks(File.ReadAllText(scenePath));
+                var saved = YamlBlocks(File.ReadAllText(copyPath));
+                // Scene objects' ids are "<local file id>:0" in a snapshot.
+                var owners = new Dictionary<string, (string path, string type)>();
+                foreach (var o in memory.objects)
+                    foreach (var c in o.components)
+                        if (!string.IsNullOrEmpty(c.id) && c.id.EndsWith(":0", StringComparison.Ordinal))
+                            owners[c.id.Substring(0, c.id.Length - 2)] = (o.hierarchyPath, c.type);
+                foreach (var pair in saved)
+                {
+                    if (!disk.TryGetValue(pair.Key, out string[] old) || old.SequenceEqual(pair.Value)) continue;
+                    if (!owners.TryGetValue(pair.Key, out var owner)) continue;
+                    if (known.Any(k => k.@object == owner.path && (k.component ?? "").Split('#')[0] == owner.type)) continue;
+                    var oldSet = new HashSet<string>(old);
+                    var newSet = new HashSet<string>(pair.Value);
+                    var removed = old.Where(l => !newSet.Contains(l)).ToList();
+                    var added = pair.Value.Where(l => !oldSet.Contains(l)).ToList();
+                    string Key(string l) => l.Trim().TrimStart('-', ' ').Split(':')[0];
+                    var fields = added.Concat(removed).Select(Key).Where(k => k.Length > 0).Distinct().Take(8).ToList();
+                    string Clip(IEnumerable<string> lines) { string s = string.Join(" | ", lines.Select(l => l.Trim())); return s.Length > 300 ? s.Substring(0, 300) + "..." : s; }
+                    result.Add(new SaveChange
+                    {
+                        change = "serialized-changed",
+                        @object = owner.path,
+                        component = owner.type,
+                        property = string.Join(", ", fields),
+                        before = Clip(removed),
+                        after = Clip(added),
+                        drivenBy = "OnValidate"
+                    });
+                }
+            }
+            finally
+            {
+                if (!AssetDatabase.DeleteAsset(copyPath))
+                {
+                    try { File.Delete(copyPath); File.Delete(copyPath + ".meta"); } catch (IOException) { }
+                }
+            }
+            return result;
         }
 
         private static bool IsBrainProperty(string component, string property)

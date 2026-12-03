@@ -91,7 +91,9 @@ namespace UnityCLIExtensions.Assets
 
         private static readonly string[] Hidden = { "name", "hideFlags" };
 
-        private static bool Parsable(Type t) => t == typeof(string) || t.IsPrimitive || t.IsEnum || t == typeof(Vector2) || t == typeof(Vector3) || t == typeof(Vector4) || t == typeof(Color);
+        // An asset reference (sourceAvatar, ...) takes the asset's path; ValueText loads it, or the sub-asset of that type.
+        private static bool Parsable(Type t) => t == typeof(string) || t.IsPrimitive || t.IsEnum || t == typeof(Vector2) || t == typeof(Vector3) || t == typeof(Vector4) || t == typeof(Color) ||
+                                                typeof(UnityEngine.Object).IsAssignableFrom(t);
 
         private static bool Obsolete(MemberInfo m) => m.GetCustomAttribute<ObsoleteAttribute>() != null;
 
@@ -147,6 +149,10 @@ namespace UnityCLIExtensions.Assets
                 return;
             }
             if (m is PropertyInfo p) p.SetValue(target, value); else ((FieldInfo)m).SetValue(target, value);
+            // Copy From Other Avatar needs the source's bone mapping too, as the Rig tab copies it: ModelImporter.sourceAvatar
+            // alone leaves the mapping empty, and the import fails with "No human bone found".
+            if (target is ModelImporter model && m.Name == nameof(ModelImporter.sourceAvatar) && value is Avatar avatar && avatar.isHuman)
+                model.humanDescription = avatar.humanDescription;
         }
 
         /// <summary>"name=value;..." as pairs; a pair without a name and '=' is invalid usage.</summary>
@@ -312,6 +318,7 @@ namespace UnityCLIExtensions.Assets
         [CliGroupCommand("cliext.import", "Set import settings on every matching asset under --folder (--type Texture2D, Model, AudioClip, ...; --filter *.png), only where they differ, and reimport those. " +
                                           "--set \"maxTextureSize=1024;mipmapEnabled=false\" takes the importer's own property names (TextureImporter, ModelImporter: globalScale, meshCompression, materialImportMode, animationType, ...); " +
                                           "a texture also takes TextureImporterSettings fields (flipbookRows and flipbookColumns for a textureShape=Texture2DArray flipbook, cubemapConvolution, ...). " +
+                                          "A setting that holds an asset takes its path, and a sub-asset its file's path: \"animationType=Human;sourceAvatar=Assets/Characters/Hero.fbx\" copies Hero's Avatar (Copy From Other Avatar); null clears it. " +
                                           "--platform Standalone|Android|iOS|WebGL|... sets a texture platform override (the platform's maxTextureSize, format, compressionQuality, ...). --dry-run true lists the changes only. " +
                                           "All or nothing: every setting is checked on every matching asset first, so an unknown setting or a bad value, or an asset whose importer lacks the setting (narrow with --type or --filter), changes nothing; " +
                                           "if applying fails part-way, the assets already changed get their .meta files back. Exit 13 when the folder is missing or nothing matches, 2 for a bad setting, value, type, platform or a path outside Assets/ or Packages/, 6 when nothing would change.",

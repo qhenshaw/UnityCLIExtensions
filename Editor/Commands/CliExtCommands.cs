@@ -237,6 +237,7 @@ namespace UnityCLIExtensions
                                      "Overwrites each scene's file with its in-memory changes; --dry-run lists what would be saved and changes nothing. Untitled scenes are skipped. Returns the saved paths, " +
                                      "and per scene the changes the save writes against the file on disk (changedObjects, and changes with old and new values, up to 50): read them and report any object the task didn't touch. " +
                                      "Values a CinemachineBrain writes to its camera in Edit mode (position, rotation, lens) are marked drivenBy CinemachineBrain: nobody edited them, and they are saved unless the scene is reopened first. " +
+                                     "Values the file holds differently though the scene loads the same (OnValidate clamps them on load) are serialized-changed, with drivenBy OnValidate and the YAML lines. " +
                                      "--changes false skips the comparison (it opens a copy of each scene, which takes a moment on a large one).",
             Tags = new[] { "editor", "cliext", "scenes" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode SaveOpen(
@@ -272,7 +273,8 @@ namespace UnityCLIExtensions
                 List<HierarchySnapshot.SaveChange> all;
                 try { all = HierarchySnapshot.ChangesOnSave(path); }
                 catch (Exception e) { report.Add(new { scene = path, error = $"Couldn't compare with the file: {e.Message}" }); continue; }
-                int byBrain = all.Count(c => c.drivenBy != null);
+                int byBrain = all.Count(c => c.drivenBy == "CinemachineBrain");
+                int serializedOnly = all.Count(c => c.change == "serialized-changed");
                 report.Add(new
                 {
                     scene = path,
@@ -280,6 +282,8 @@ namespace UnityCLIExtensions
                     total = all.Count,
                     drivenByCinemachineBrain = byBrain,
                     note = byBrain > 0 ? $"{byBrain} change(s) are values a CinemachineBrain wrote to its camera in Edit mode, not edits: mention them, or reopen the scene before saving to leave them out." : null,
+                    serializedOnly = serializedOnly > 0 ? serializedOnly : (int?)null,
+                    serializedNote = serializedOnly > 0 ? $"{serializedOnly} change(s) are serialized-changed: the file holds other values than the save writes, though the scene loads the same (OnValidate clamps or rewrites them on load, as a CinemachineCamera does to its lens). before/after are the YAML lines." : null,
                     changes = all.Take(MaxSaveChanges).ToList(),
                     truncated = all.Count > MaxSaveChanges
                 });

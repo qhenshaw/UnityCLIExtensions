@@ -5555,6 +5555,100 @@ Add-Check 'xcut.skill-freshness' 'Cross-cutting: skill freshness' 'the installed
     'installed skills match Skills~'
 }
 
+# --- 0.37.0: field report 4 features --------------------------------------------------------------------------------
+
+Add-Check 'vfx.asset-settings' 'cliext.vfx' 'cliext.vfx asset_settings lists a graph''s culling, update mode and pre-warm (inspect shows them too), --set changes them and saves, the same values again exit 6, and an unknown setting or bad value exits 2 naming the choices' {
+    Need-VfxIds
+    $l = Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--format', 'json')
+    Expect ($l.exit -eq 0 -and $l.json.settings.cullingFlags -eq 'CullDefault') "list: exit $($l.exit): $(Short ($l.stdout + $l.stderr))"
+    try {
+        $s = Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--set', 'cullingFlags=CullNone;preWarmTotalTime=0.5', '--format', 'json') 180
+        Expect ($s.exit -eq 0 -and (@($s.json.changes) -join ';') -match 'cullingFlags: CullDefault -> CullNone') "set: exit $($s.exit): $(Short ($s.stdout + $s.stderr))"
+        $i = Invoke-Cli @('cliext.vfx', 'inspect', '--path', $script:vfxPath, '--details', 'false', '--format', 'json')
+        Expect ($i.json.assetSettings.cullingFlags -eq 'CullNone' -and $i.json.assetSettings.preWarmTotalTime -eq '0.5') "inspect assetSettings: $(Short ($i.json.assetSettings | ConvertTo-Json -Compress))"
+        $again = Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--set', 'cullingFlags=CullNone', '--format', 'json')
+        Expect ($again.exit -eq 6 -and "$($again.stderr)" -match 'nothing would change') "same value: exit $($again.exit): $(Short $again.stderr)"
+        $bad = Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--set', 'culling=CullNone', '--format', 'json')
+        Expect ($bad.exit -eq 2 -and "$($bad.stderr)" -match 'cullingFlags') "unknown setting: exit $($bad.exit): $(Short $bad.stderr)"
+        $badValue = Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--set', 'cullingFlags=Never', '--format', 'json')
+        Expect ($badValue.exit -eq 2 -and "$($badValue.stderr)" -match 'CullNone') "bad value: exit $($badValue.exit): $(Short $badValue.stderr)"
+        "CullDefault -> CullNone, pre-warm 0.5 s (inspect agrees); again exit 6; unknown setting and bad value exit 2"
+    }
+    finally {
+        [void](Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--set', 'cullingFlags=CullDefault;preWarmTotalTime=0', '--format', 'json') 180)
+    }
+}
+
+Add-Check 'vfx.json-values' 'cliext.vfx' 'an ops file may give value as plain JSON (a curve, a colour array, a number) as well as a string; a graph parameter''s default is set with no slot, and its output slot o says to use slot "value"' {
+    $path = Write-ScratchFile 'JsonValues.vfx' ''
+    Remove-Item (Join-Path $scratch 'JsonValues.vfx') -Force
+    $c = Invoke-Cli @('cliext.vfx', 'create', '--path', $path, '--format', 'json')
+    Expect ($c.exit -eq 0) "create: exit $($c.exit): $(Short ($c.stdout + $c.stderr))"
+    $ops = '[{"op":"add","kind":"parameter","type":"Color","as":"c"},{"op":"set","id":"$c","value":[0.5,0.25,1,1]},' +
+           '{"op":"add","kind":"context","type":"Update Particle","as":"u"},{"op":"add","kind":"block","type":"Multiply/Multiply Size Over Life","context":"$u","as":"m"},' +
+           '{"op":"set","id":"$m","slot":"Size","value":[[0,1],[1,0]]}]'
+    $r = Invoke-Cli @('cliext.vfx', 'edit', '--path', $path, '--ops-file', (Write-WorkFile 'vfx-json.json' $ops), '--format', 'json') 180
+    Expect ($r.exit -eq 0 -and $r.json.applied -eq 5) "edit: exit $($r.exit): $(Short ($r.stdout + $r.stderr))"
+    $p = @($r.json.results) | Where-Object { $_.op -eq 'set' } | Select-Object -First 1
+    Expect ("$($p.value)" -match '0\.25') "parameter default: $(Short ($p | ConvertTo-Json -Compress))"
+    $i = Invoke-Cli @('cliext.vfx', 'inspect', '--path', $path, '--format', 'json')
+    $param = @($i.json.parameters)[0]
+    $o = Invoke-Cli @('cliext.vfx', 'set', '--path', $path, '--id', $param.id, '--slot', 'o', '--value', '[1,1,1,1]', '--format', 'json')
+    Expect ($o.exit -ne 0 -and "$($o.stderr)" -match 'slot "value"' -and "$($o.stderr)" -notmatch 'It has: \s*Nothing') "slot o: exit $($o.exit): $(Short $o.stderr)"
+    "colour default and Size curve set from JSON arrays; slot o says to use slot ""value"" (exit $($o.exit))"
+}
+
+Add-Check 'uitk.window' $uiRow 'cliext.uitk query, click and set_value with --window act on an open EditorWindow in Edit mode: the button''s handler runs (its label counts the click), a TextField takes a value, and a window that isn''t open exits 13 listing the open ones' {
+    $open = 'var t = System.Type.GetType("UnityCLIExtensions.Tests.CliExtTestWindow, UnityCLIExtensions.Tests"); if (t == null) return "no type"; var w = UnityEditor.EditorWindow.GetWindow(t, false, "Cliext Test Tool", false); w.Show(); return "open";'
+    $o = Invoke-Cli @('script', 'eval', '--file', (Write-WorkFile 'ui-window-open.cs' $open), '--format', 'json')
+    if ("$($o.stdout)" -match 'no type') { return 'skipped: the package tests (CliExtTestWindow) are not compiled in this project' }
+    Expect ("$($o.stdout)" -match 'open') "open window: $(Short ($o.stdout + $o.stderr))"
+    try {
+        $q = Invoke-Cli @('cliext.uitk', 'query', '--window', 'Cliext Test Tool', '--selector', '#count', '--format', 'json')
+        Expect ($q.exit -eq 0 -and $q.json.element.text -eq 'clicks: 0') "query: exit $($q.exit): $(Short ($q.stdout + $q.stderr))"
+        $c = Invoke-Cli @('cliext.uitk', 'click', '--window', 'CliExtTestWindow', '--selector', '#ping', '--format', 'json')
+        Expect ($c.exit -eq 0) "click: exit $($c.exit): $(Short ($c.stdout + $c.stderr))"
+        $q2 = Invoke-Cli @('cliext.uitk', 'query', '--window', 'CliExtTestWindow', '--selector', '#count', '--format', 'json')
+        Expect ($q2.json.element.text -eq 'clicks: 1') "after click: $(Short $q2.stdout)"
+        $v = Invoke-Cli @('cliext.uitk', 'set_value', '--window', 'CliExtTestWindow', '--selector', '#title-field', '--value', 'Torch', '--format', 'json')
+        Expect ($v.exit -eq 0 -and $v.json.value -eq 'Torch') "set_value: exit $($v.exit): $(Short ($v.stdout + $v.stderr))"
+        $m = Invoke-Cli @('cliext.uitk', 'tree', '--window', 'No Such Tool Window', '--format', 'json')
+        Expect ($m.exit -eq 13 -and "$($m.stderr)" -match 'Open windows:') "missing window: exit $($m.exit): $(Short $m.stderr)"
+        "label clicks: 0 -> 1 through --window; TextField Torch; missing window exit 13"
+    }
+    finally {
+        $close = 'var t = System.Type.GetType("UnityCLIExtensions.Tests.CliExtTestWindow, UnityCLIExtensions.Tests"); foreach (var w in UnityEngine.Resources.FindObjectsOfTypeAll(t)) ((UnityEditor.EditorWindow)w).Close(); return "closed";'
+        [void](Invoke-Cli @('script', 'eval', '--file', (Write-WorkFile 'ui-window-close.cs' $close), '--format', 'json'))
+    }
+}
+
+Add-Check 'uitk.uss-place' $uiRow 'cliext.uitk edit set_rule with after puts a new rule right after the named one, in the file''s one-line style; a missing anchor fails naming the rules and saves nothing' {
+    $uss = Write-ScratchFile 'Place.uss' "#map-image { width: 10px; }`n#map-fog { opacity: 0.5; }`n#hud { height: 4px; }`n"
+    [void](Invoke-Cli @('cliext.uitk', 'inspect', '--path', $uss, '--format', 'json'))
+    $r = Invoke-Cli @('cliext.uitk', 'edit', '--path', $uss, '--ops-file', (Write-WorkFile 'uss-place.json' '[{"op":"set_rule","selector":"#map-stack","properties":"position: absolute","after":"#map-fog"}]'), '--format', 'json')
+    Expect ($r.exit -eq 0) "edit: exit $($r.exit): $(Short ($r.stdout + $r.stderr))"
+    $text = ([IO.File]::ReadAllText((Join-Path $scratch 'Place.uss'))) -replace "`r", ''
+    Expect ($text -eq "#map-image { width: 10px; }`n#map-fog { opacity: 0.5; }`n#map-stack { position: absolute; }`n#hud { height: 4px; }`n") "file: $(Short $text)"
+    $bad = Invoke-Cli @('cliext.uitk', 'edit', '--path', $uss, '--ops-file', (Write-WorkFile 'uss-place-bad.json' '[{"op":"set_rule","selector":".x","properties":"width: 1px","after":"#nope"}]'), '--format', 'json')
+    $after = ([IO.File]::ReadAllText((Join-Path $scratch 'Place.uss'))) -replace "`r", ''
+    Expect ($bad.exit -eq 6 -and "$($bad.stderr)" -match "no rule '#nope'" -and $after -eq $text) "missing anchor: exit $($bad.exit): $(Short $bad.stderr)"
+    'placed after #map-fog on one line; missing anchor exit 6, file unchanged'
+}
+
+Add-Check 'rd.status-errors' 'cliext.renderdoc' 'cliext.renderdoc status reports support, install and load state, the replay tool and capture folder; analyze of a missing file exits 13; capture without RenderDoc loaded exits 6 naming cliext.renderdoc load' {
+    $s = Invoke-Cli @('cliext.renderdoc', 'status', '--format', 'json')
+    Expect ($s.exit -eq 0 -and $null -ne $s.json.captureFolder -and $null -ne $s.json.loaded) "status: exit $($s.exit): $(Short ($s.stdout + $s.stderr))"
+    $a = Invoke-Cli @('cliext.renderdoc', 'analyze', '--capture', 'C:/no/such/frame.rdc', '--format', 'json')
+    Expect ($a.exit -eq 13) "analyze missing: exit $($a.exit): $(Short $a.stderr)"
+    $note = ''
+    if (-not $s.json.loaded) {
+        $c = Invoke-Cli @('cliext.renderdoc', 'capture', '--format', 'json')
+        Expect ($c.exit -eq 6 -and "$($c.stderr)" -match 'cliext\.renderdoc load|isn''t installed') "capture unloaded: exit $($c.exit): $(Short $c.stderr)"
+        $note = "; capture refused (exit $($c.exit))"
+    }
+    "supported $($s.json.supported), installed $($s.json.installed), loaded $($s.json.loaded), tool $([bool]$s.json.replayTool); analyze missing exit 13$note"
+}
+
 # --- Environment ------------------------------------------------------------------------------------------------------
 
 Add-Check 'env.ps51-inline-json' 'Environment' 'the core skill warns about inline JSON under Windows PowerShell 5.1, where the quotes are lost' {

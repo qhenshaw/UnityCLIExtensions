@@ -141,6 +141,37 @@ namespace UnityCLIExtensions.TestRunner
         /// <summary>The run started last (by this package), or null.</summary>
         public static string LatestRunId => File.Exists(CurrentFile) ? File.ReadAllText(CurrentFile).Trim() : null;
 
+        private static string RefusedFile => Path.Combine(Folder, "refused.txt");
+
+        /// <summary>
+        /// Records that the last <c>cliext.test run</c> started nothing, so <c>cliext.test result</c> without a run id
+        /// says so instead of showing the run before it as if it were the new one. Cleared by the next run that starts.
+        /// </summary>
+        public static void RecordRefusal(string reason)
+        {
+            try { File.WriteAllText(RefusedFile, DateTime.UtcNow.ToString("o") + "\n" + (reason ?? "").Replace("\r", " ").Replace("\n", " ")); }
+            catch (IOException) { }
+        }
+
+        /// <summary>When the last cliext.test run was refused, after the latest run that started: its time and reason; else null.</summary>
+        public static string LastRefusal()
+        {
+            try
+            {
+                if (!File.Exists(RefusedFile)) return null;
+                string[] lines = File.ReadAllText(RefusedFile).Split(new[] { '\n' }, 2);
+                if (lines.Length < 2) return null;
+                return $"the last cliext.test run (at {lines[0].Trim()}) started nothing: {lines[1].Trim()}";
+            }
+            catch (IOException) { return null; }
+        }
+
+        private static void ClearRefusal()
+        {
+            try { if (File.Exists(RefusedFile)) File.Delete(RefusedFile); }
+            catch (IOException) { }
+        }
+
         private static void Save(TestRunRecord record)
         {
             try { File.WriteAllText(FileFor(record.runId), JsonUtility.ToJson(record, true)); }
@@ -227,6 +258,7 @@ namespace UnityCLIExtensions.TestRunner
             s_Recorder.pending = null;
             Save(record);
             File.WriteAllText(CurrentFile, runId);
+            ClearRefusal();
             PruneRecords(KeepRecords);
             return Load(runId) ?? record;
         }

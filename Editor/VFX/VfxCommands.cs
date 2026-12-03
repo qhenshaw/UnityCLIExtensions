@@ -58,6 +58,7 @@ namespace UnityCLIExtensions.VFX
                 cmd.Result.Write(new
                 {
                     path = doc.path,
+                    assetSettings = VfxAssetSettings.Describe(doc.resource),
                     contexts = graph.children.OfType<VFXContext>().Select(c => VfxGraphOps.Describe(c, details)).ToArray(),
                     operators = graph.children.Where(m => !(m is VFXContext) && !(m is VFXParameter)).Select(m => VfxGraphOps.Describe(m, details)).ToArray(),
                     parameters = graph.children.OfType<VFXParameter>().Select(p => VfxGraphOps.Describe(p, details)).ToArray(),
@@ -141,6 +142,7 @@ namespace UnityCLIExtensions.VFX
 
         [CliGroupCommand(Group, "Set a model's setting (--setting, such as blendMode or capacity) or an input slot's value (--slot, such as Rate or velocity.y; --space Local|World), " +
                                 "or, with --space and no --slot on a context, the system's simulation space (Local or World; the toggle in the context's header; World for trails and moving emitters), " +
+                                "or, with no --slot (or --slot value) on a graph parameter, its default value, " +
                                 "then save and compile. Values: numbers, true/false, enum names, [x,y,z] vectors and colours, asset paths, [[t,v],...] curves, [[t,r,g,b],...] gradients, JSON.",
             Tags = new[] { "cliext", "vfx" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode Set(
@@ -197,6 +199,36 @@ namespace UnityCLIExtensions.VFX
             catch (Exception e) { cmd.Fail($"The ops aren't valid JSON: {e.Message}"); return ExitCode.InvalidUsage; }
             if (list?.ops == null || list.ops.Length == 0) { cmd.Fail("No ops given."); return ExitCode.InvalidUsage; }
             return RunOps(cmd, path, list.ops);
+        }
+
+        [CliGroupCommand(Group, "Read or change a VFX Graph's asset settings, the ones its asset Inspector shows: cullingFlags (CullDefault simulates only while visible, so an effect that starts off camera stays empty; " +
+                                "CullNone always simulates), updateMode, preWarmDeltaTime, preWarmStepCount, preWarmTotalTime (sets the step count), initialEventName, motionVectors, instancingMode, instancingCapacity. " +
+                                "Without --set it lists them. --set \"cullingFlags=CullNone;preWarmTotalTime=1\" checks every value first, then saves and recompiles the graph; values it already has exit 6.",
+            Name = "asset_settings", Tags = new[] { "cliext", "vfx" }, Effect = CommandEffect.Destructive)]
+        internal static ExitCode AssetSettings(
+            CommandContext cmd,
+            [CliArg("path", "The .vfx asset path or GUID", Required = true)] string path,
+            [CliArg("set", "Settings to change: name=value;name=value")] string set = "")
+        {
+            VfxGraphDocument doc;
+            try { doc = VfxGraphDocument.Open(path); }
+            catch (ArgumentException e) { cmd.Fail(e.Message); return ExitCode.NotFound; }
+            if (string.IsNullOrWhiteSpace(set))
+            {
+                cmd.Result.Write(new { path = doc.path, settings = VfxAssetSettings.Describe(doc.resource) });
+                return ExitCode.Success;
+            }
+            List<string> changes;
+            try { changes = VfxAssetSettings.Apply(doc.resource, set); }
+            catch (ArgumentException e)
+            {
+                bool nothing = e.Message.Contains("nothing would change");
+                cmd.Fail(e.Message);
+                return nothing ? ExitCode.Failed : ExitCode.InvalidUsage;
+            }
+            var compile = doc.Save();
+            cmd.Result.Write(new { path = doc.path, changes, settings = VfxAssetSettings.Describe(doc.resource), compile = compile.ToArray() });
+            return ExitCode.Success;
         }
 
         // ---------------------------------------------------------------------------------------------------------

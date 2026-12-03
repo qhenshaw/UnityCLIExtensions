@@ -40,8 +40,15 @@ namespace UnityCLIExtensions.TestRunner
                 case "play": case "playmode": testMode = TestMode.PlayMode; break;
                 default: cmd.Fail($"Unknown mode '{mode}': use edit or play."); return ExitCode.InvalidUsage;
             }
-            if (EditorApplication.isPlayingOrWillChangePlaymode) { cmd.Fail("Stop Play mode first (editor.playmode stop)."); return ExitCode.Failed; }
-            if (EditorApplication.isCompiling) { cmd.Fail("The Editor is compiling; wait for it (cliext.wait idle)."); return ExitCode.Failed; }
+            ExitCode Refuse(string why, ExitCode code = ExitCode.Failed)
+            {
+                TestRuns.RecordRefusal(why);
+                cmd.Fail(why + " Nothing was started, so cliext.test result without --run-id reports this refusal, not the run before it.");
+                return code;
+            }
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return Refuse("Stop Play mode first (editor.playmode stop).");
+            if (EditorApplication.isCompiling)
+                return Refuse("The Editor is compiling: wait with Tools~/cliext-wait.ps1 (it rides out the domain reload that ends a compile), then run again.");
             var leftovers = TestRuns.DiscardLeftoverTestScenes();
             if (leftovers.Count > 0)
                 cmd.Log.Info($"Closed the Test Runner's leftover scene {string.Join(", ", leftovers)} (from a run that was stopped or hung; it is never saved to disk).");
@@ -51,8 +58,7 @@ namespace UnityCLIExtensions.TestRunner
                 var saves = dirty.Where(d => d != "Untitled").Select(d => $"unity command cliext.scene save_open --scene {d}").ToList();
                 string keep = saves.Count > 0 ? $"To keep the changes, run: {string.Join("; ", saves)}." : "";
                 if (dirty.Contains("Untitled")) keep += " An Untitled scene must be saved under a path first.";
-                cmd.Fail($"Open scene(s) have unsaved changes: {string.Join(", ", dirty)}. The Test Runner would stop at a save prompt. {keep.Trim()} Or discard the changes. Then run again.");
-                return ExitCode.Failed;
+                return Refuse($"Open scene(s) have unsaved changes: {string.Join(", ", dirty)}. The Test Runner would stop at a save prompt. {keep.Trim()} Or discard the changes. Then run again.");
             }
 
             ITestAdaptor root = await RetrieveTests(testMode);
@@ -74,8 +80,7 @@ namespace UnityCLIExtensions.TestRunner
                 }
                 string modeHint = inOther > 0 ? $" {inOther} {otherMode} test(s) match it: add --mode {(otherMode == TestMode.PlayMode ? "play" : "edit")}." : "";
                 cmd.Result.Write(new { matched = 0, mode = testMode.ToString(), assemblies, close, matchedInOtherMode = inOther });
-                cmd.Fail($"No {testMode} test matches '{filter}' ({filterType}).{modeHint} {all.Count} {testMode} tests exist, in {assemblies.Count} assemblies.");
-                return ExitCode.NotFound;
+                return Refuse($"No {testMode} test matches '{filter}' ({filterType}).{modeHint} {all.Count} {testMode} tests exist, in {assemblies.Count} assemblies.", ExitCode.NotFound);
             }
 
             var record = TestRuns.Start(testMode, matched, filter, filterType);
@@ -97,7 +102,15 @@ namespace UnityCLIExtensions.TestRunner
             [CliArg("timeout", "Seconds to wait")] double timeoutInSeconds = 600)
         {
             cmd.Track();
-            if (string.IsNullOrWhiteSpace(runId)) runId = TestRuns.LatestRunId;
+            if (string.IsNullOrWhiteSpace(runId))
+            {
+                if (TestRuns.LastRefusal() is string refused)
+                {
+                    cmd.Fail($"No result to read: {refused} Pass --run-id to read an earlier run.");
+                    return ExitCode.NotFound;
+                }
+                runId = TestRuns.LatestRunId;
+            }
             if (string.IsNullOrWhiteSpace(runId)) { cmd.Fail("No run has been started with cliext.test run."); return ExitCode.NotFound; }
             if (wait) return await WaitFor(cmd, runId, timeoutInSeconds);
             var record = TestRuns.Load(runId);

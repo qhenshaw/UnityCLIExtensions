@@ -101,8 +101,11 @@ namespace UnityCLIExtensions
         private static void OnLog(string condition, string stackTrace, LogType type)
         {
             if (type != LogType.Exception || stackTrace == null || !stackTrace.Contains("UnityCLIExtensions.")) return;
+            if (ThrownByProjectCode(stackTrace)) return;
             var frames = Regex.Matches(stackTrace, @"(UnityCLIExtensions[\w.]*?)[:.](\w+) \(").Cast<Match>()
                 .Select(m => m.Groups[1].Value.Split('.').Last() + "." + m.Groups[2].Value).Distinct().Take(8).ToArray();
+            // No frame of a package method: the package is only named somewhere in the trace, not the one failing.
+            if (frames.Length == 0) return;
             int colon = condition.IndexOf(':');
             Write(new FailureLogEntry
             {
@@ -110,6 +113,21 @@ namespace UnityCLIExtensions
                 exception = colon > 0 ? condition.Substring(0, colon).Trim() : "Exception",
                 frames = frames,
             });
+        }
+
+        /// <summary>
+        /// Whether a frame of the project's own code (a file under Assets/) sits inside the first package frame: the
+        /// project's code threw while a command ran it (a MonoBehaviour woken by Play mode, a test, a snippet), which is
+        /// the project's error to fix, not a failure of the command.
+        /// </summary>
+        internal static bool ThrownByProjectCode(string stackTrace)
+        {
+            foreach (string line in stackTrace.Split('\n'))
+            {
+                if (line.Contains("UnityCLIExtensions.")) return false;
+                if (line.Contains("(at Assets/") || line.Contains("(at Assets\\")) return true;
+            }
+            return false;
         }
 
         /// <summary>Appends one entry, stamping its time and versions. Never throws.</summary>

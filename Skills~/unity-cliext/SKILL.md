@@ -102,14 +102,15 @@ scripts named below are in `{{cliext-tools}}` (`cliext-wait.ps1`, `cliext-run.ps
 | `cliext.eval`, `cliext.playmode` | snippets with `{{placeholders}}`; `wait_until` a game state; `time_scale`; fast Play mode, `check_statics` |
 | `cliext.dialogs`, `cliext.watchdog`, `cliext.failures` | the dialog journal, a scan for blocking dialog calls, the out-of-process watchdog; the local log of failed cliext commands (`log`, `summary`, `clear`), `note` to record a field note, `report` for a bug report zip (`--since-last true`: only what is new since the last one) |
 | `cliext.asset`, `cliext.diff` | `uses` / `used_by` dependencies; snapshot and compare scenes and prefabs |
-| `cliext.vfx` | VFX Graph: `types`, `inspect`, `create`, `edit` (contexts, blocks, operators, parameters, links), `check` |
+| `cliext.vfx` | VFX Graph: `types`, `inspect`, `create`, `edit` (contexts, blocks, operators, parameters, links), `check`, `asset_settings` (culling, update mode, pre-warm, initial event) |
 | `cliext.shadergraph` | Shader Graph: `types`, `inspect`, `create`, `edit`; every edit returns HLSL and node errors |
 | `cliext.input` | .inputactions `inspect`/`edit`; virtual devices, `set`, `press`, `actions`, record and replay (Play mode) |
 | `cliext.animator` | controllers: `inspect`, `validate`, `edit` (states, transitions, blend trees, layers); `live`, `drive` |
 | `cliext.anim` | model takes and clip import, `.anim` keys and events, avatar masks, `check` clips against a model |
 | `cliext.timeline` | `inspect`, `edit` (clips, timing, markers, tracks), `bind`, `director` (scrub, play) |
 | `cliext.cinemachine` | `list` (live camera, blends), `create`, `set` (targets, `--rig follow/orbital/thirdperson/lookat/fixed`), `blend` |
-| `cliext.uitk` | UXML/USS `inspect`/`edit`; live `tree`, `query`, `click`, `set_value` |
+| `cliext.uitk` | UXML/USS `inspect`/`edit`; live `tree`, `query`, `click`, `set_value` (game UIDocuments, or `--window` an open EditorWindow) |
+| `cliext.renderdoc` | GPU frame captures: `status`, `load` (reloads the graphics device), `capture --view game --output frame.rdc` (Play mode for the game), `analyze --capture frame.rdc`: per-pass GPU ms, draws, triangles, targets, shadows, costliest draws, overdraw images |
 | `cliext.urp` | a URP renderer's features: `renderer_features`, `add_renderer_feature --type <class> --set "field=value;..."`, `set_renderer_feature`, `remove_renderer_feature` |
 | `cliext.mppm` | Multiplayer Play Mode: `players` (state of each), `activate --player 2` (opens its clone Editor, waits until Launched), `deactivate`. Test networked play with these, not reflection into MPPM |
 | `cliext.splines` | `list`, `inspect`, `create`, `edit` knots, `sample` (`--count N`: open includes both ends, closed gives t = k/N) |
@@ -120,7 +121,10 @@ scripts named below are in `{{cliext-tools}}` (`cliext-wait.ps1`, `cliext-run.ps
 
 Pipeline names agents often guess wrong: open scenes are `scene list_open` (not `scene list`), the hierarchy is
 `scene get_hierarchy` (not `scene hierarchy`), and Play mode is `editor.playmode start` / `stop` (there is no
-`cliext.playmode start`; `cliext.playmode` only waits, sets time scale and fast Play mode).
+`cliext.playmode start`; `cliext.playmode` only waits, sets time scale and fast Play mode). There is no
+`editor.playmode state` (`cliext.wait idle` reports `playMode`) and no `asset refresh` (`cliext.wait idle --refresh
+true` imports files written outside the Editor). `capture` saves with `--output-path` (not `--output`), `asset delete`
+takes `--asset` (not `--path`), and `package add` takes `--name` for a name or git URL (not `--package`).
 `capture game_view --camera <name>` needs an object with a Camera component: a Cinemachine camera has none, so give
 the Camera the brain drives (usually `Main Camera`) after making the Cinemachine camera live.
 

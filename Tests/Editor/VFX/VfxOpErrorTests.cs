@@ -69,5 +69,38 @@ namespace UnityCLIExtensions.VFX.Tests
             StringAssert.Contains("context's id", Fails(new VfxOp { op = "add", kind = "block", type = "Spawn/Single Burst" }));
             StringAssert.Contains("use context, block, operator or parameter", Fails(new VfxOp { op = "add", kind = "blok", type = "Spawn/Single Burst" }));
         }
+
+        [Test]
+        public void SetOnAParameter_WithItsOutputSlot_SaysToUseValue()
+        {
+            VfxGraphDocument doc = VfxGraphDocument.Create($"{Folder}/Param_{Guid.NewGuid():N}.vfx");
+            VfxGraphOps.ApplyAll(doc, new[] { new VfxOp { op = "add", kind = "parameter", type = "Float", @as = "p" } });
+            doc.Save();
+            string id = VfxGraphDocument.Open(doc.path).ListModels().Single(m => m.kind == "parameter").id;
+            bool ok = VfxGraphOps.TryApplyAll(VfxGraphDocument.Open(doc.path), new[] { new VfxOp { op = "set", id = id, slot = "o", value = "2" } }, new List<object>(), out _, out string error);
+            Assert.IsFalse(ok);
+            StringAssert.Contains("slot \"value\"", error);
+            StringAssert.DoesNotContain("It has: ", error);
+        }
+
+        [Test]
+        public void SetOnAParameter_TakesAValueWrittenAsJson()
+        {
+            VfxGraphDocument doc = VfxGraphDocument.Create($"{Folder}/Json_{Guid.NewGuid():N}.vfx");
+            string ops = "[{\"op\":\"add\",\"kind\":\"parameter\",\"type\":\"Color\",\"as\":\"c\"},{\"op\":\"set\",\"id\":\"$c\",\"value\":[0.5, 0.25, 1, 1]}]";
+            var list = JsonUtility.FromJson<VfxOpList>("{\"ops\":" + OpsInput.StringifyValues(ops) + "}");
+            var results = new List<object>();
+            bool ok = VfxGraphOps.TryApplyAll(doc, list.ops, results, out _, out string error);
+            Assert.IsTrue(ok, error);
+            StringAssert.Contains("0.25", results.Last().ToString());
+        }
+
+        [Test]
+        public void AnUnknownBlockName_SuggestsKeysWithTheSameWords()
+        {
+            var e = Assert.Throws<ArgumentException>(() => VfxGraphDocument.FindInLibrary("block", "Single Spawn Burst"));
+            StringAssert.Contains("Did you mean", e.Message);
+            StringAssert.Contains("Single Burst", e.Message);
+        }
     }
 }

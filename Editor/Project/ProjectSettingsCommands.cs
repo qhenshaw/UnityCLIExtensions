@@ -941,13 +941,57 @@ namespace UnityCLIExtensions.Project
                         }
                     }
                 }
-                if (changes.Count == 0) throw new ArgumentException("The quality settings already have those values: nothing would change.");
+                if (changes.Count == 0)
+                {
+                    // The Editor can hold quality values that never reached the file (another setting changed them in
+                    // memory without marking the asset dirty, as URP's MSAA does to antiAliasing). Then write the file.
+                    if (SettingsFileIsBehind(so.targetObject, QualityAsset))
+                    {
+                        SaveSettingsFile(so.targetObject, QualityAsset);
+                        cmd.Result.Write(new { changes, saved = true,
+                                               note = $"The Editor already had those values, but {QualityAsset} didn't: it now holds what the Editor has." });
+                        return ExitCode.Success;
+                    }
+                    throw new ArgumentException("The quality settings already have those values: nothing would change.");
+                }
                 so.ApplyModifiedPropertiesWithoutUndo();
                 AssetDatabase.SaveAssets();
                 cmd.Result.Write(new { changes });
                 return ExitCode.Success;
             }
             catch (Exception e) when (IsArgError(e)) { return Report(cmd, e); }
+        }
+
+        /// <summary>Whether the settings file on disk differs from what the Editor holds for <paramref name="settings"/>.</summary>
+        internal static bool SettingsFileIsBehind(UnityEngine.Object settings, string path)
+        {
+            if (settings == null || !File.Exists(path)) return false;
+            string temp = Path.Combine("Temp", "cliext-settings-" + Guid.NewGuid().ToString("N") + ".asset");
+            try
+            {
+                Directory.CreateDirectory("Temp");
+                WriteCopy(settings, temp);
+                if (!File.Exists(temp)) return false;
+                string Norm(string t) => t.Replace("\r\n", "\n").TrimEnd();
+                return Norm(File.ReadAllText(temp)) != Norm(File.ReadAllText(path));
+            }
+            catch (IOException) { return false; }
+            finally { try { File.Delete(temp); } catch (IOException) { } }
+        }
+
+        /// <summary>Writes the Editor's copy of a ProjectSettings asset to its file, as the Editor does when it saves settings.</summary>
+        internal static void SaveSettingsFile(UnityEngine.Object settings, string path) => WriteCopy(settings, path);
+
+        // SaveToSerializedFileAndForget refuses an object that is already persistent, so it writes an in-memory copy.
+        private static void WriteCopy(UnityEngine.Object settings, string path)
+        {
+            var copy = UnityEngine.Object.Instantiate(settings);
+            try
+            {
+                copy.name = settings.name;
+                UnityEditorInternal.InternalEditorUtility.SaveToSerializedFileAndForget(new[] { copy }, path, EditorSettings.serializationMode != SerializationMode.ForceBinary);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(copy); }
         }
 
         private static IEnumerable<string> CurrentNames<T>() where T : struct, Enum =>

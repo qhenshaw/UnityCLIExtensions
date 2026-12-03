@@ -40,11 +40,11 @@ types, unknown ops, `No rule '.x'` with the rules there are). Line endings are k
 
 | Op | File | Fields |
 |---|---|---|
-| `add` | UXML | `selector` = parent (none: top level), `type` (`Button`, `ui:Toggle`, a custom element), `name`, `class` (space-separated), `text`, `attributes` `"k=v;k=v"`, `index` (-1 last) |
+| `add` | UXML | `selector` = parent (none: top level), `type` (`Button`, `ui:Toggle`, a project's `[UxmlElement]` class by full name `Game.UI.MapStack`, or by bare name when only one has it; it compiles first), `name`, `class` (space-separated), `text`, `attributes` `"k=v;k=v"`, `index` (-1 last) |
 | `remove`, `move` | UXML | `selector`; `move` takes `to` (new parent) and `index`. Every match is removed or moved |
 | `set_attributes` | UXML | `selector`, `attributes` (an empty value removes one), `text`, `name` |
 | `add_class`, `remove_class` | UXML | `selector`, `class` |
-| `set_rule` | USS | `selector` exactly as written in the file, `properties` `"color: #fff; width: 120px"` (merged; `replace: true` replaces; a missing rule is appended) |
+| `set_rule` | USS | `selector` exactly as written in the file, `properties` `"color: #fff; width: 120px"` (merged; `replace: true` replaces; a missing rule is appended, or placed right after another rule with `after: "#map-image"`). The rule keeps its own layout; a new one takes the file's (one-line rules if most are); `style: "compact"` or `"expanded"` overrides |
 | `remove_rule`, `remove_property` | USS | `selector`; `remove_property` takes `properties` `"color; width"` |
 
 Templates: `ops/uxml-edit.json` (a container with a label, a button and a slider, a style sheet link, classes),
@@ -83,6 +83,13 @@ Types match the C# type's name, case-insensitive (`ui:` prefixes are dropped); n
 No pseudo-classes (`:hover`, `:checked`: exit 2), attribute selectors or comma lists. In files, selectors never match
 the `<UXML>` root (except the selector `UXML`) or `<Style>`/`<Template>` elements. No match exits 13 naming the part the
 tree lacks; `cliext.uitk tree --document <GameObject> --depth 3` shows the live tree.
+
+## Editor windows
+
+`tree`, `query`, `click` and `set_value` take `--window <title or class name>` instead of `--document`: they then
+act on that open EditorWindow's `rootVisualElement`, in Edit mode too, to test an editor tool's buttons and fields.
+The window must be open (its menu item, or `EditorWindow.GetWindow<T>()` in `cliext.eval`); a missing one lists the
+open windows. The window's layout runs first, so rects are real even if it hasn't painted yet.
 
 ## Gotchas
 
