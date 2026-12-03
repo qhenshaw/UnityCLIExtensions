@@ -165,6 +165,8 @@ namespace UnityCLIExtensions
         // Set while ChangesOnSave captures: the brain-driven values are kept (they are what a save writes), and the
         // objects with a CinemachineBrain are collected so their changes can be named as the brain's.
         private static HashSet<string> s_BrainPaths;
+        // The same for CinemachineCameras with a position or rotation component: Cinemachine sets their own transform.
+        private static HashSet<string> s_VcamPaths;
 
         /// <summary>One change a save would write, with the component that likely made it when nobody edited it.</summary>
         [Serializable]
@@ -181,6 +183,8 @@ namespace UnityCLIExtensions
             string temp = $"{tempDir}/{Guid.NewGuid():N}.unity";
             var brains = new HashSet<string>();
             s_BrainPaths = brains;
+            var vcams = new HashSet<string>();
+            s_VcamPaths = vcams;
             try
             {
                 Directory.CreateDirectory(tempDir);
@@ -192,7 +196,10 @@ namespace UnityCLIExtensions
                 var changes = Diff(before, after).Select(c => new SaveChange
                 {
                     change = c.change, @object = c.@object, component = c.component, property = c.property, before = c.before, after = c.after,
-                    drivenBy = c.change == "property-changed" && brains.Contains(c.@object) && IsBrainProperty(c.component, c.property) ? "CinemachineBrain" : null
+                    drivenBy = c.change != "property-changed" ? null
+                        : brains.Contains(c.@object) && IsBrainProperty(c.component, c.property) ? "CinemachineBrain"
+                        : vcams.Contains(c.@object) && IsVcamProperty(c.component, c.property) ? "CinemachineCamera"
+                        : null
                 }).ToList();
                 // Opening the file's copy runs OnValidate, which can clamp a value to what memory already holds (a
                 // CinemachineCamera's lens), so the snapshots agree though the save rewrites it. Compare the text too.
@@ -203,6 +210,7 @@ namespace UnityCLIExtensions
             finally
             {
                 s_BrainPaths = null;
+                s_VcamPaths = null;
                 AssetDatabase.DeleteAsset(temp);
                 if (AssetDatabase.IsValidFolder(tempDir) && AssetDatabase.FindAssets("", new[] { tempDir }).Length == 0) AssetDatabase.DeleteAsset(tempDir);
             }
@@ -290,6 +298,10 @@ namespace UnityCLIExtensions
             return false;
         }
 
+        private static bool IsVcamProperty(string component, string property) =>
+            !string.IsNullOrEmpty(property) && (component ?? "").Split('[', '#', ' ')[0] == "Transform" &&
+            (property.StartsWith("m_LocalPosition", StringComparison.Ordinal) || property.StartsWith("m_LocalRotation", StringComparison.Ordinal));
+
         // -------------------------------------------------------------------------------------------------------------
         // Capture
 
@@ -339,6 +351,8 @@ namespace UnityCLIExtensions
             Component[] components = go.GetComponents<Component>();
             bool driven = components.Any(IsCinemachineBrain);
             if (driven) s_BrainPaths?.Add(path);
+            bool vcam = IsDrivenCinemachineCamera(components);
+            if (vcam) s_VcamPaths?.Add(path);
             foreach (Component component in components)
             {
                 string type = component == null ? "MissingScript" : component.GetType().Name;
@@ -346,7 +360,11 @@ namespace UnityCLIExtensions
                 counts[type] = index + 1;
                 snap.components.Add(component == null
                     ? new ComponentSnap { id = "", type = type, index = index }
-                    : CaptureComponent(component, type, index, IdOf(component, persistent), driven && s_BrainPaths == null ? DrivenByBrain(component) : null));
+                    : CaptureComponent(component, type, index, IdOf(component, persistent),
+                        s_BrainPaths != null ? null
+                        : driven ? DrivenByBrain(component)
+                        : vcam && component is Transform ? DrivenByBrain(component)
+                        : null));
             }
             into.Add(snap);
 
@@ -373,6 +391,18 @@ namespace UnityCLIExtensions
         // and one taken after the scene is reopened differ there though nobody changed anything.
         private static bool IsCinemachineBrain(Component c) =>
             c is Behaviour b && b.enabled && c.GetType().Name == "CinemachineBrain";
+
+        // An enabled CinemachineCamera with a position or rotation component (CinemachineFollow, RotationComposer, ...)
+        // has its own transform set by Cinemachine as it updates, in Edit mode too, without dirtying the scene.
+        private static bool IsDrivenCinemachineCamera(Component[] components) =>
+            components.Any(c => c is Behaviour b && b.enabled && c.GetType().Name == "CinemachineCamera") &&
+            components.Any(c => c is Behaviour b && b.enabled && DerivesFrom(c.GetType(), "CinemachineComponentBase"));
+
+        private static bool DerivesFrom(Type t, string name)
+        {
+            for (; t != null; t = t.BaseType) if (t.Name == name) return true;
+            return false;
+        }
 
         private static readonly string[] s_BrainCameraProperties =
         {

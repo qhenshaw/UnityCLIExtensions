@@ -518,7 +518,7 @@ namespace UnityCLIExtensions.Project
         private static readonly string[] AgentReadOnly = { "agentTypeID", "debug" };
 
         [CliGroupCommand("cliext.navmesh", "Name an area and set its cost (--index 3-31 for user areas; 0-2 are Walkable, Not Walkable, Jump, whose cost can change but not their name), " +
-                                           "or change an agent type (--agent name or id, --set \"agentRadius=0.4;agentHeight=1.8;agentSlope=45;agentClimb=0.4;ledgeDropHeight=0;maxJumpAcrossDistance=0\"). " +
+                                           "or change an agent type (--agent name or id, --set \"agentRadius=0.4;agentHeight=1.8;agentSlope=45;agentClimb=0.4;ledgeDropHeight=0;maxJumpAcrossDistance=0\"), or both in one call. " +
                                            "Costs are 1 or more; radius and height more than 0; slope 0-60. Everything is checked before anything is saved: an unknown agent or setting, " +
                                            "a bad index or value, or nothing to change exits 2; values the project already has exit 6.",
             Name = "set", Tags = new[] { "cliext", "navmesh" }, Effect = CommandEffect.Destructive)]
@@ -749,13 +749,13 @@ namespace UnityCLIExtensions.Project
         {
             try
             {
+                if (remove && (!string.IsNullOrWhiteSpace(shape + size + center) || radius != -1 || height != -1 || carve.HasValue))
+                    throw new AnimUsageException("--remove takes the obstacle off: leave out the other settings.");
                 var go = FindSceneObject(obj, "--object");
                 var existing = go.GetComponent<NavMeshObstacle>();
                 string label = PathOf(go.transform);
                 if (remove)
                 {
-                    if (!string.IsNullOrWhiteSpace(shape + size + center) || radius != -1 || height != -1 || carve.HasValue)
-                        throw new AnimUsageException("--remove takes the obstacle off: leave out the other settings.");
                     if (existing == null) throw new ArgumentException($"'{label}' has no NavMeshObstacle: nothing would change.");
                     Undo.DestroyObjectImmediate(existing);
                     if (!Application.isPlaying) UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(go.scene);
@@ -880,7 +880,7 @@ namespace UnityCLIExtensions.Project
 
         [CliGroupCommand("cliext.quality", "Change a quality level (--level name or index): --set \"shadowDistance=40;vSyncCount=0;antiAliasing=2;lodBias=1;customRenderPipeline=Assets/Settings/Low.asset\" (names as quality levels lists them; " +
                                            "an enum takes its name or its stored number, so antiAliasing=2 is 2x), --exclude \"Android;iPhone\" to set the platforms it is left out on (none to clear). " +
-                                           "Or --platform Android --default Low for a platform's default level. Everything is checked before anything is saved: an unknown level, setting or platform, " +
+                                           "Or --platform Android --default Low for a platform's default level (both in one call is fine). Everything is checked before anything is saved: an unknown level, setting or platform, " +
                                            "a bad value or nothing to change exits 2; a missing asset exits 13; values the level already has exit 6.",
             Name = "set", Tags = new[] { "cliext", "quality" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode SetQuality(

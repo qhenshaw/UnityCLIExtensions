@@ -50,7 +50,8 @@ scripts named below are in `{{cliext-tools}}` (`cliext-wait.ps1`, `cliext-run.ps
   saved).
 - Save scenes with `cliext.scene save_open`. Its reply lists, per scene, what the save writes against the file
   (`changedObjects`, `changes` with old and new values). Report every object there that your task didn't touch.
-  Changes marked `drivenBy: CinemachineBrain` are camera values a brain writes in Edit mode, not edits. Mention them,
+  Changes marked `drivenBy: CinemachineBrain` (the brain's camera) or `CinemachineCamera` (a virtual camera's own
+  position and rotation from its follow or aim components) are values Cinemachine writes in Edit mode, not edits. Mention them,
   or reopen the scene before saving to leave them out. After saving some other way, read `git diff -- <scene>`.
 - Exit 6 means two things. A real failure prints its reason on stderr, usually as an `error:` line (stdout is empty, or
   holds the command's partial result). A reply dropped by a domain reload prints

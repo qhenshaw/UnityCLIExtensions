@@ -87,6 +87,9 @@ namespace UnityCLIExtensions.ShaderGraph
 
             if (!string.IsNullOrWhiteSpace(from))
             {
+                if (!string.IsNullOrWhiteSpace(target) || !string.IsNullOrWhiteSpace(subTarget))
+                    throw new UsageException("--from copies a graph as it is: pass --from, or --target (with --material) for a new graph, not both. " +
+                                             "Change a copy's targets afterwards with cliext.shadergraph edit (set_target).");
                 string source = Normalize(from);
                 if (!File.Exists(source)) throw new FileNotFoundException($"No Shader Graph to copy at '{from}'. Pass an existing .shadergraph to --from, or leave --from out to make a new graph.");
                 if (!IsGraphPath(source)) throw new UsageException($"--from '{from}' isn't a Shader Graph: pass a .shadergraph.");

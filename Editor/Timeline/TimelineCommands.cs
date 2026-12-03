@@ -142,6 +142,9 @@ namespace UnityCLIExtensions.Timeline
             {
                 PlayableDirector d = string.IsNullOrWhiteSpace(director) ? null : FindDirector(director);
                 var t = d != null && string.IsNullOrWhiteSpace(path) ? DirectorTimeline(d) : Load(path);
+                if (d != null && !string.IsNullOrWhiteSpace(path) && d.playableAsset != t)
+                    throw new AnimUsageException($"--director {d.name} plays {(d.playableAsset != null ? AssetDatabase.GetAssetPath(d.playableAsset) : "no timeline")}, not {AssetDatabase.GetAssetPath(t)}: " +
+                                                 "pass --director alone (its timeline, with bindings), or --path alone.");
                 cmd.Result.Write(new
                 {
                     path = AssetDatabase.GetAssetPath(t),

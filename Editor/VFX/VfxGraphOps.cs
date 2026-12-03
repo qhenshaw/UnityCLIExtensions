@@ -207,6 +207,10 @@ namespace UnityCLIExtensions.VFX
                 }
                 case "set":
                 {
+                    if (!string.IsNullOrEmpty(op.setting) && !string.IsNullOrEmpty(op.slot))
+                        throw new ArgumentException($"set takes slot (an input slot's value) or setting (a model's own setting), not both: got slot '{op.slot}' and setting '{op.setting}'.");
+                    if (!string.IsNullOrEmpty(op.setting) && !string.Equals(op.setting, "space", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(op.space))
+                        throw new ArgumentException($"space goes with a slot (its Local/World space) or alone on a context (the system's space), not with setting '{op.setting}': set them in two ops.");
                     VFXModel model = Resolve(op.id);
                     // A system's simulation space (the Local/World toggle in a context's header) is its data's, not a setting.
                     if (model is VFXContext spaced && string.IsNullOrEmpty(op.slot) &&

@@ -27,6 +27,18 @@ namespace UnityCLIExtensions
             [CliArg("since", "Git revision to diff against when --files is empty")] string since = "HEAD",
             [CliArg("all", "List every test assembly instead")] bool all = false)
         {
+            bool hasFiles = !string.IsNullOrWhiteSpace(files);
+            bool hasSince = !string.IsNullOrWhiteSpace(since) && since.Trim() != "HEAD";
+            if (all && (hasFiles || hasSince))
+            {
+                cmd.Fail($"Pass --all true (every test assembly), or {(hasFiles ? "--files" : "--since")} (the assemblies a change affects), not both.");
+                return ExitCode.InvalidUsage;
+            }
+            if (hasFiles && hasSince)
+            {
+                cmd.Fail("Pass --files (the changed files) or --since (a git revision to diff against), not both: --since is only read when --files is empty.");
+                return ExitCode.InvalidUsage;
+            }
             AffectedTestsPlan plan;
             if (all)
             {

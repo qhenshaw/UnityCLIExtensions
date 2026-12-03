@@ -253,6 +253,7 @@ namespace UnityCLIExtensions
             [CliArg("force", "Replace a skill file edited by hand")] bool force = false,
             [CliArg("remove", "Remove the skill and the CLAUDE.md block instead")] bool remove = false)
         {
+            if (remove && force) { cmd.Fail("Pass --force (replace hand-edited skill files) or --remove (take the agent files out), not both."); return ExitCode.InvalidUsage; }
             try
             {
                 if (remove) { cmd.Result.Write(new { removed = Remove() }); return ExitCode.Success; }

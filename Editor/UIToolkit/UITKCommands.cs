@@ -753,6 +753,8 @@ namespace UnityCLIExtensions.UIToolkit
         /// <summary>The UIDocuments with a live panel; not found, naming the documents there are, when --document names none of them.</summary>
         private static List<(string name, VisualElement root)> Roots(string document, string window = null)
         {
+            if (!string.IsNullOrWhiteSpace(window) && !string.IsNullOrWhiteSpace(document))
+                throw new ArgumentException($"Pass --document (a UIDocument in the open scenes) or --window (an open EditorWindow), not both: got --document '{document.Trim()}' and --window '{window.Trim()}'.");
             if (!string.IsNullOrWhiteSpace(window)) return WindowRoots(window);
             var all = UnityEngine.Object.FindObjectsByType<UIDocument>(FindObjectsInactive.Exclude)
                 .Where(d => d.rootVisualElement != null && d.rootVisualElement.panel != null)

@@ -5649,6 +5649,184 @@ Add-Check 'rd.status-errors' 'cliext.renderdoc' 'cliext.renderdoc status reports
     "supported $($s.json.supported), installed $($s.json.installed), loaded $($s.json.loaded), tool $([bool]$s.json.replayTool); analyze missing exit 13$note"
 }
 
+# --- Cross-cutting: either/or parameters, swept over every command with a one-or-the-other pair -----------------------
+
+Add-Check 'xcut.either-or-sweep' 'Cross-cutting: either/or parameters' 'every command with parameters that go one or the other refuses both (and neither, where one is needed) with exit 2 and an error naming them, before it looks anything up or changes anything' {
+    # Each case: args, a regex the error must match. Targets that don't exist are fine: the combination is refused first.
+    $cases = @(
+        @(@('cliext.failures', 'report', '--since', '2026-01-01T00:00:00Z', '--since-last', 'true'), '--since.*--since-last'),
+        @(@('cliext.diff', 'snapshot', '--path', 'Assets/A.unity', '--scene', 'Assets/B.unity'), '--path.*--scene'),
+        @(@('cliext.diff', 'snapshot'), '--scene.*--path'),
+        @(@('cliext.diff', 'delete'), '--name.*--all'),
+        @(@('cliext.diff', 'delete', '--name', 'x', '--all', 'true'), '--name or --all true, not both'),
+        @(@('cliext.physics', 'set_matrix', '--a', 'Default', '--b', 'Water', '--only', 'Default'), '--only.*--b'),
+        @(@('cliext.physics', 'set_matrix', '--a', 'Default', '--collide', 'true', '--only', 'Default'), '--only.*--collide'),
+        @(@('cliext.physics', 'set_matrix', '--a', 'Default'), '--b.*--only'),
+        @(@('cliext.physics', 'raycast', '--from', '[0,0,0]', '--direction', '[0,-1,0]', '--to', '[0,-5,0]'), '--direction or --to, not both'),
+        @(@('cliext.navmesh', 'set'), '--index.*--agent'),
+        @(@('cliext.navmesh', 'query', '--sample', '[0,0,0]', '--from', '[0,0,0]', '--to', '[1,0,0]'), '--sample.*not both'),
+        @(@('cliext.navmesh', 'query'), '--from.*--sample'),
+        @(@('cliext.navmesh', 'obstacle', '--object', 'NoSuchObject', '--remove', 'true', '--size', '[1,1,1]'), '--remove.*leave out'),
+        @(@('cliext.quality', 'set'), '--level.*--platform'),
+        @(@('cliext.quality', 'graphics', '--set', 'Direct3D11', '--auto', 'true'), '--set or --auto true, not both'),
+        @(@('cliext.animator', 'drive', '--object', 'NoSuchObject', '--parameter', 'P', '--value', '1', '--state', 'Base Layer.Run'), '--parameter.*--state, not both'),
+        @(@('cliext.splines', 'sample', '--object', 'NoSuchObject', '--t', '0.5', '--distance', '1'), 'only one of --t, --distance'),
+        @(@('cliext.shadergraph', 'create', '--path', "$scratchRel/EitherOr.shadergraph", '--from', 'Assets/None.shadergraph', '--target', 'Universal'), '--from.*--target.*not both'),
+        @(@('cliext.timeline', 'inspect'), '--path.*--director'),
+        @(@('cliext.setup', 'agent', '--force', 'true', '--remove', 'true'), '--force.*--remove.*not both'),
+        @(@('cliext.test', 'affected', '--files', 'Assets/x.cs', '--all', 'true'), '--all true.*--files.*not both'),
+        @(@('cliext.test', 'affected', '--since', 'HEAD~1', '--all', 'true'), '--all true.*--since.*not both'),
+        @(@('cliext.test', 'affected', '--files', 'Assets/x.cs', '--since', 'HEAD~1'), '--files.*--since.*not both'),
+        @(@('cliext.uitk', 'tree', '--document', 'NoSuchDocument', '--window', 'Inspector'), '--document.*--window.*not both'),
+        @(@('cliext.uitk', 'query', '--selector', 'Label', '--document', 'NoSuchDocument', '--window', 'Inspector'), '--document.*--window.*not both'),
+        @(@('cliext.uitk', 'click', '--selector', 'Button', '--document', 'NoSuchDocument', '--window', 'Inspector'), '--document.*--window.*not both'),
+        @(@('cliext.uitk', 'set_value', '--selector', 'TextField', '--value', 'x', '--document', 'NoSuchDocument', '--window', 'Inspector'), '--document.*--window.*not both')
+    )
+    $bad = @()
+    foreach ($c in $cases) {
+        $r = Invoke-Cli ($c[0] + @('--format', 'json'))
+        if ($r.exit -ne 2 -or "$($r.stderr)" -notmatch $c[1]) { $bad += "$($c[0][0]) $($c[0][1]) $($c[0][2..($c[0].Count-1)] -join ' '): exit $($r.exit): $(Short $r.stderr 140)" }
+    }
+    Expect (-not (Test-Path (Join-Path $scratch 'EitherOr.shadergraph'))) 'shadergraph create --from with --target made a graph'
+    Expect ($bad.Count -eq 0) ($bad -join ' | ')
+    "all $($cases.Count) combinations exit 2 naming the parameters"
+}
+
+Add-Check 'xcut.either-or-ops' 'Cross-cutting: either/or parameters' 'cliext.vfx set and cliext.shadergraph set (and their edit ops) refuse slot with setting, and VFX refuses space with a setting, naming both and saving nothing' {
+    Need-VfxIds
+    Need-SgIds
+    $vh = Get-VfxHash
+    $g = Get-VfxGraph
+    $ctx = @($g.contexts | Where-Object { @($_.blocks).Count -gt 0 }) | Select-Object -First 1
+    Expect ($null -ne $ctx) 'no context with blocks in the scratch VFX graph'
+    $v1 = Invoke-Cli @('cliext.vfx', 'set', '--path', $script:vfxPath, '--id', $ctx.id, '--slot', 'Rate', '--setting', 'capacity', '--value', '1', '--format', 'json')
+    $v2 = Invoke-Cli @('cliext.vfx', 'set', '--path', $script:vfxPath, '--id', $ctx.id, '--setting', 'capacity', '--value', '64', '--space', 'World', '--format', 'json')
+    Expect ($v1.exit -ne 0 -and "$($v1.stderr)" -match 'slot.*setting.*not both') "vfx slot+setting: exit $($v1.exit): $(Short $v1.stderr)"
+    Expect ($v2.exit -ne 0 -and "$($v2.stderr)" -match 'space goes with a slot') "vfx setting+space: exit $($v2.exit): $(Short $v2.stderr)"
+    Expect ((Get-VfxHash) -eq $vh) 'a refused vfx set changed the graph file'
+    $sh = Get-SgHash
+    $s1 = Invoke-Cli @('cliext.shadergraph', 'set', '--path', $script:sgPath, '--id', $script:sgIds['mul'], '--slot', 'A', '--setting', 'precision', '--value', '1', '--format', 'json')
+    Expect ($s1.exit -ne 0 -and "$($s1.stderr)" -match 'slot.*setting.*not both') "shadergraph slot+setting: exit $($s1.exit): $(Short $s1.stderr)"
+    Expect ((Get-SgHash) -eq $sh) 'a refused shadergraph set changed the graph file'
+    "vfx slot+setting exit $($v1.exit), setting+space exit $($v2.exit); shadergraph slot+setting exit $($s1.exit); files unchanged"
+}
+
+# --- Cross-cutting: disk vs memory for the editors that had no rollback check ----------------------------------------
+
+Add-Check 'xcut.disk-memory-urp' $urpRow 'a URP renderer feature call that fails part-way (a good field and an unknown one) changes nothing on disk or in memory (no stray sub-asset), and the next good call saves only its own change' {
+    $path = "$scratchRel/CliTestRendererDm.asset"
+    $file = Join-Path $projectPath ($path -replace '/', '\')
+    [void](Invoke-Eval 'urp-dm-make.cs' ('if (!UnityEditor.AssetDatabase.IsValidFolder("Assets/_CliextTests")) UnityEditor.AssetDatabase.CreateFolder("Assets", "_CliextTests"); if (!UnityEditor.AssetDatabase.IsValidFolder("Assets/_CliextTests/CliTest")) UnityEditor.AssetDatabase.CreateFolder("Assets/_CliextTests", "CliTest"); UnityEditor.AssetDatabase.CreateAsset(UnityEngine.ScriptableObject.CreateInstance<UnityEngine.Rendering.Universal.UniversalRendererData>(), "' + $path + '"); return "ok";'))
+    $mem = 'var all = UnityEditor.AssetDatabase.LoadAllAssetsAtPath("' + $path + '"); var r = (UnityEngine.Rendering.Universal.UniversalRendererData)UnityEditor.AssetDatabase.LoadMainAssetAtPath("' + $path + '"); return all.Length + "|" + string.Join(",", r.rendererFeatures.Select(f => f.name + ":" + f.isActive + ":" + UnityEditor.EditorJsonUtility.ToJson(f).GetHashCode()));'
+    try {
+        $RArgs = @('--renderer', $path, '--format', 'json')
+        $a = Invoke-Cli (@('cliext.urp', 'add_renderer_feature', '--type', 'FullScreenPassRendererFeature', '--name', 'Glow', '--set', 'passIndex=1') + $RArgs)
+        Expect ($a.exit -eq 0) "add: exit $($a.exit): $(Short ($a.stdout + $a.stderr))"
+        $text0 = [IO.File]::ReadAllText($file); $mem0 = Invoke-Eval 'urp-dm-mem.cs' $mem
+        $f1 = Invoke-Cli (@('cliext.urp', 'add_renderer_feature', '--type', 'FullScreenPassRendererFeature', '--name', 'Stray', '--set', 'passIndex=0;nope=1') + $RArgs)
+        $f2 = Invoke-Cli (@('cliext.urp', 'set_renderer_feature', '--feature', 'Glow', '--set', 'passIndex=0;nope=1', '--active', 'false') + $RArgs)
+        Expect ($f1.exit -ne 0 -and $f2.exit -ne 0) "the bad calls didn't fail: add exit $($f1.exit), set exit $($f2.exit)"
+        Expect ([IO.File]::ReadAllText($file) -eq $text0) 'a failed call changed the renderer file'
+        $mem1 = Invoke-Eval 'urp-dm-mem.cs' $mem
+        Expect ($mem1 -eq $mem0) "a failed call changed the renderer in memory: $mem0 -> $mem1"
+        $ok = Invoke-Cli (@('cliext.urp', 'set_renderer_feature', '--feature', 'Glow', '--active', 'false') + $RArgs)
+        Expect ($ok.exit -eq 0) "good set: exit $($ok.exit): $(Short ($ok.stdout + $ok.stderr))"
+        $l0 = $text0 -split "`r?`n"; $l1 = [IO.File]::ReadAllText($file) -split "`r?`n"
+        $diff = @(Compare-Object $l0 $l1 | ForEach-Object { $_.InputObject.Trim() })
+        Expect ($l0.Count -eq $l1.Count -and $diff.Count -eq 2 -and ($diff -join ' ') -match 'm_Active') "the good set wrote more than its change: $(Short ($diff -join ' | ') 300)"
+        "add with an unknown field and set with one: file and memory unchanged; the next set changed only m_Active"
+    } finally {
+        [void](Invoke-Cli @('script', 'eval', '--file', (Write-WorkFile 'urp-dm-clean.cs' ('UnityEditor.AssetDatabase.DeleteAsset("' + $path + '"); return "ok";')), '--format', 'json'))
+    }
+}
+
+Add-Check 'xcut.disk-memory-vfx-settings' 'cliext.vfx' 'cliext.vfx asset_settings with a good value and a bad one changes nothing on disk or in memory, and the next good call saves only its own setting' {
+    Need-VfxIds
+    $h0 = Get-VfxHash
+    $l0 = Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--format', 'json')
+    $bad = Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--set', 'cullingFlags=CullNone;updateMode=Sometimes', '--format', 'json')
+    Expect ($bad.exit -eq 2) "bad value: exit $($bad.exit): $(Short $bad.stderr)"
+    Expect ((Get-VfxHash) -eq $h0) 'a refused asset_settings call changed the graph file'
+    $l1 = Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--format', 'json')
+    Expect (($l1.json.settings | ConvertTo-Json -Compress) -eq ($l0.json.settings | ConvertTo-Json -Compress)) "a refused call changed the settings in memory: $(Short ($l1.json.settings | ConvertTo-Json -Compress))"
+    try {
+        $ok = Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--set', 'initialEventName=CliTestBegin', '--format', 'json') 180
+        Expect ($ok.exit -eq 0 -and @($ok.json.changes).Count -eq 1) "good set: exit $($ok.exit): $(Short ($ok.stdout + $ok.stderr))"
+        $l2 = Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--format', 'json')
+        Expect ($l2.json.settings.cullingFlags -eq $l0.json.settings.cullingFlags -and $l2.json.settings.updateMode -eq $l0.json.settings.updateMode) "the good set also saved the refused values: $(Short ($l2.json.settings | ConvertTo-Json -Compress))"
+        $text = [IO.File]::ReadAllText((Join-Path $projectPath ($script:vfxPath -replace '/', '\')))
+        Expect ($text -match 'm_InitialEventName: CliTestBegin') 'the file lacks the new initial event'
+        "bad set exit 2, file and memory unchanged; the next set saved only initialEventName"
+    } finally {
+        [void](Invoke-Cli @('cliext.vfx', 'asset_settings', '--path', $script:vfxPath, '--set', "initialEventName=$($l0.json.settings.initialEventName)", '--format', 'json') 180)
+    }
+}
+
+Add-Check 'xcut.disk-memory-scene' $cmRow 'in a saved scratch scene, failed cinemachine, navmesh, physics and splines calls leave the scene clean (not dirty, objects and cameras as they were, no stray material asset), and the next good call is the only change save_open writes' {
+    $orig = Open-P3Scene
+    $scenePath = "$scratchRel/CliTestDiskMemory.unity"
+    try {
+        [void](New-CmCameras)
+        $save = 'var s = UnityEngine.SceneManagement.SceneManager.GetActiveScene(); UnityEditor.SceneManagement.EditorSceneManager.SaveScene(s, "' + $scenePath + '"); return s.path + "|" + s.isDirty;'
+        $saved = Invoke-Eval 'dm-scene-save.cs' $save
+        Expect ($saved -match '\|False$') "scratch scene not saved clean: $saved"
+        $state0 = Get-CmState
+        $cases = @(
+            @(@('cliext.cinemachine', 'set', '--camera', 'CliTestCamA', '--priority', '30', '--follow', 'NoSuchObject'), 13),
+            @(@('cliext.cinemachine', 'create', '--name', 'CliTestCamC', '--rig', 'follow', '--fov', '500'), 2),
+            @(@('cliext.cinemachine', 'blend', '--style', 'Bogus', '--time', '1'), 2),
+            @(@('cliext.navmesh', 'obstacle', '--object', 'CliTestPlain', '--size', '[0,1,1]'), 2),
+            @(@('cliext.physics', 'material', '--path', "$scratchRel/DmBounce.physicMaterial", '--set', 'bounciness=0.5', '--assign', 'CliTestPlain'), 13),
+            @(@('cliext.splines', 'create', '--name', 'CliTestBadSpline', '--knots', '[0,0,0]'), 2)
+        )
+        $bad = @()
+        foreach ($c in $cases) {
+            $r = Invoke-Cli ($c[0] + @('--format', 'json'))
+            if ($r.exit -ne $c[1]) { $bad += "$($c[0][0]) $($c[0][1]): exit $($r.exit) (wanted $($c[1])): $(Short $r.stderr 120)" }
+        }
+        Expect ($bad.Count -eq 0) ($bad -join ' | ')
+        $dirty = Invoke-Eval 'dm-scene-dirty.cs' 'var s = UnityEngine.SceneManagement.SceneManager.GetActiveScene(); return s.isDirty + "|" + s.rootCount;'
+        Expect ($dirty -match '^False\|') "the failed calls left the scene dirty: $dirty"
+        Expect ((Get-CmState) -eq $state0) 'the failed calls changed the cameras or the scene in memory'
+        Expect (-not (Test-Path (Join-Path $scratch 'DmBounce.physicMaterial'))) 'the failed material --assign made the material asset'
+        $ok = Invoke-Cli @('cliext.cinemachine', 'set', '--camera', 'CliTestCamB', '--priority', '15', '--format', 'json')
+        Expect ($ok.exit -eq 0) "good set: exit $($ok.exit): $(Short ($ok.stdout + $ok.stderr))"
+        $so = Invoke-Cli @('cliext.scene', 'save_open', '--scene', $scenePath, '--format', 'json') 180
+        Expect ($so.exit -eq 0) "save_open: exit $($so.exit): $(Short ($so.stdout + $so.stderr))"
+        $edits = @(@($so.json.scenes)[0].changes | Where-Object { -not $_.drivenBy })
+        $other = @($edits | Where-Object { $_.object -notmatch 'CliTestCamB' -or $_.property -notmatch 'Priority' })
+        Expect ($edits.Count -ge 1 -and $other.Count -eq 0) "save_open wrote more than the priority: $(Short (($edits | ForEach-Object { "$($_.object) $($_.property)" }) -join '; ') 300)"
+        "$($cases.Count) failed calls: scene clean, cameras unchanged, no material; save_open then wrote only CliTestCamB's priority ($($edits.Count) change(s))"
+    } finally {
+        [void](Close-P3Scene $orig)
+        [void](Invoke-Cli @('script', 'eval', '--file', (Write-WorkFile 'dm-scene-clean.cs' ('UnityEditor.AssetDatabase.DeleteAsset("' + $scenePath + '"); UnityEditor.AssetDatabase.DeleteAsset("' + $scratchRel + '/DmBounce.physicMaterial"); return "ok";')), '--format', 'json'))
+    }
+}
+
+Add-Check 'xcut.disk-memory-presets' $impRow 'cliext.presets apply that fails part-way (one .meta locked against writes) puts back the assets it had changed, on disk and in their importers, and the next apply saves only its own changes' {
+    New-ImpTextures
+    $preset = "$impRel/DmPreset.preset"
+    $c = Invoke-Cli @('cliext.presets', 'create', '--from', "$impRel/A.png", '--out', $preset, '--only', 'maxTextureSize', '--format', 'json')
+    Expect ($c.exit -eq 0) "create: exit $($c.exit): $(Short ($c.stdout + $c.stderr))"
+    $b = Invoke-Cli @('cliext.import', 'batch', '--folder', $impRel, '--filter', '*.png', '--set', 'maxTextureSize=256', '--format', 'json') 180
+    Expect ($b.exit -eq 0) "batch: exit $($b.exit): $(Short ($b.stdout + $b.stderr))"
+    # The preset says 2048 (A's size before the batch); B and C now differ, A too.
+    $s0 = Get-ImpState; $m0 = Get-ImpMetas
+    $lockPath = Join-Path $projectPath (("$impRel/B.png.meta") -replace '/', '\')
+    $lock = [IO.File]::Open($lockPath, 'Open', 'Read', 'Read')
+    try {
+        $f = Invoke-Cli @('cliext.presets', 'apply', '--preset', $preset, '--folder', $impRel, '--filter', '*.png', '--format', 'json') 180
+    } finally { $lock.Dispose() }
+    Expect ($f.exit -eq 6) "locked apply: exit $($f.exit): $(Short ($f.stdout + $f.stderr))"
+    Expect ((Get-ImpState) -eq $s0) "a failed apply changed importers: $(Short (Get-ImpState) 200)"
+    Expect ((Get-ImpMetas) -eq $m0) 'a failed apply left .meta files changed'
+    $ok = Invoke-Cli @('cliext.presets', 'apply', '--preset', $preset, '--folder', $impRel, '--filter', 'A.png', '--format', 'json') 180
+    Expect ($ok.exit -eq 0) "good apply: exit $($ok.exit): $(Short ($ok.stdout + $ok.stderr))"
+    $s2 = Get-ImpState
+    Expect ($s2 -match 'B\.png:256,' -and $s2 -match 'C\.png:256,' -and $s2 -notmatch 'A\.png:256,') "the good apply on A: $(Short $s2 200)"
+    "locked B.png.meta: apply exit 6, importers and .meta files as before; the next apply on A changed only A"
+}
+
 # --- Environment ------------------------------------------------------------------------------------------------------
 
 Add-Check 'env.ps51-inline-json' 'Environment' 'the core skill warns about inline JSON under Windows PowerShell 5.1, where the quotes are lost' {

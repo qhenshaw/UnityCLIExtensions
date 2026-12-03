@@ -1,6 +1,20 @@
 # Changelog
 All notable changes to Unity CLI Extensions. Versions are git tags: install one with `https://github.com/qhenshaw/UnityCLIExtensions.git#<version>`.
 
+## 0.38.0
+The plan's last two cross-cutting checks: either/or parameters and disk vs memory. On Unity 6.6, 246 EditMode tests and all 177 `cliext-clitest.ps1` checks pass (a full run; two Play-mode timing checks passed on a rerun, and skill freshness after the version bump).
+- Every command whose parameters go one or the other was tried with both, and with neither where one is needed. These used one and ignored the other; they now exit 2 naming both:
+  - `cliext.setup agent --force true --remove true` (it removed the agent files).
+  - `cliext.test affected` with `--all` and `--files` or `--since`, or with `--files` and `--since`.
+  - `cliext.uitk tree`, `query`, `click` and `set_value` with `--document` and `--window`.
+  - `cliext.shadergraph create` with `--from` and `--target`/`--material` (the copy ignored the target).
+  - `cliext.vfx set` and `cliext.shadergraph set` (and their edit ops) with both a slot and a setting; `cliext.vfx set` with a setting and `--space`.
+  - `cliext.timeline inspect` with `--path` and a `--director` that plays another timeline (the bindings came out empty).
+  - `cliext.navmesh obstacle --remove` with other settings is refused before the object is looked up.
+- `cliext.navmesh set` and `cliext.quality set` help say that both of their changes may go in one call, as they always could.
+- `cliext.scene save_open` marks a CinemachineCamera's own position and rotation, which its follow or aim components set in Edit mode, as `drivenBy: CinemachineCamera`, and `cliext.diff compare` leaves them out, as it does for a brain's camera. They had been listed as edits.
+- `cliext-clitest.ps1`: new checks `xcut.either-or-sweep` (27 combinations), `xcut.either-or-ops`, and disk vs memory for the editors that had none: `xcut.disk-memory-urp` (renderer features), `xcut.disk-memory-vfx-settings`, `xcut.disk-memory-scene` (failed cinemachine, navmesh, physics and splines calls in a saved scene) and `xcut.disk-memory-presets` (an apply that fails part-way).
+
 ## 0.37.0
 Fixes and the commands asked for in the fourth field report (the networked game project, on 0.36.0), and a RenderDoc workflow. On Unity 6.6, 246 EditMode tests and the 110 `cliext-clitest.ps1` checks of the changed groups pass. `cliext.renderdoc analyze` was checked on a real capture; `capture` wasn't run live, since the test Editor (Direct3D 12) can't load RenderDoc.
 - New `cliext.renderdoc` group: `status` (supported, installed, loaded, the qrenderdoc replay tool, the capture folder and latest captures), `load` (loads RenderDoc into the Editor after the reply; it reloads the graphics device; where the running Editor can't, as on Direct3D 12, it says to start the Editor with `-load-renderdoc`), `capture --view game|scene --output frame.rdc` (one frame of the Game view, in Play mode for the running game, or the Scene view), and `analyze --capture frame.rdc` (replays it headlessly in qrenderdoc's Python with the new `Tools~/cliext-renderdoc-analyze.py`: total GPU time, draws and triangles; each pass with GPU time, draws, triangles and targets; shadow passes; the costliest draws with their pass, shader and targets; quad overdraw of the prepass, opaque and transparent passes with images). An agent had reached RenderDoc by reflection and written its own replay script.

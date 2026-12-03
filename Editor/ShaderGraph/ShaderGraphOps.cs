@@ -152,6 +152,8 @@ namespace UnityCLIExtensions.ShaderGraph
                 }
                 case "set":
                 {
+                    if (!string.IsNullOrEmpty(op.setting) && !string.IsNullOrEmpty(op.slot))
+                        throw new ArgumentException($"set takes slot (an input slot's value) or setting (a node's own setting), not both: got slot '{op.slot}' and setting '{op.setting}'.");
                     if (op.value == null) throw new ArgumentException("set needs a value (a number, true/false, [x,y,z,w], #RRGGBB, a texture path or an enum name).");
                     if (!string.IsNullOrEmpty(op.setting))
                     {
