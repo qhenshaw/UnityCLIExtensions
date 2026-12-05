@@ -343,7 +343,8 @@ namespace UnityCLIExtensions
                 runs++;
                 if (!result.success)
                 {
-                    foreach (var d in result.diagnostics) cmd.Fail(d);
+                    // Each diagnostic as an error; only the summary below goes to the failure log (it holds them too).
+                    foreach (var d in result.diagnostics) cmd.FailDetail(d);
                     cmd.Result.Write(new { ready = false, runs, waitedMs = clock.ElapsedMilliseconds, last, result.errorCode, result.error });
                     cmd.Fail($"The snippet failed: {result.errorCode}: {result.error}");
                     return ExitCode.Failed;

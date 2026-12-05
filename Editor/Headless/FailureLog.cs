@@ -78,6 +78,18 @@ namespace UnityCLIExtensions
             });
         }
 
+        /// <summary>
+        /// Reports an error that is the project's, not the command's (its own tests failing, as cliext.test result
+        /// reports them): as <c>cmd.Log.Error</c>, but kept out of the failure log, which is for the package's failures.
+        /// </summary>
+        public static void FailProject(this CommandContext cmd, string message) => cmd.Log.Error(message);
+
+        /// <summary>
+        /// Reports one detail of a failure (a snippet's compile error) as <c>cmd.Log.Error</c>, without its own failure
+        /// log entry: the summary the command reports next with <see cref="Fail"/> holds it.
+        /// </summary>
+        public static void FailDetail(this CommandContext cmd, string message) => cmd.Log.Error(message);
+
         // The command a Track call named, for failures reported after an await (it flows into the awaited helpers).
         private static readonly System.Threading.AsyncLocal<string> s_Tracked = new System.Threading.AsyncLocal<string>();
 

@@ -63,6 +63,8 @@ namespace UnityCLIExtensions.UIToolkit
         public List<UITKCommands.StyleLink> styleSheets;
         /// <summary>UXML: the import left a style sheet null and a second import linked it.</summary>
         public bool relinked;
+        /// <summary>UXML: files a &lt;Template src&gt; or &lt;Style src&gt; names that were on disk but not imported yet, imported before the edit's own import.</summary>
+        public List<string> importedReferences;
         /// <summary>Style sheet links still unresolved after the save, with the fix.</summary>
         public List<string> warnings = new List<string>();
     }
@@ -301,9 +303,9 @@ namespace UnityCLIExtensions.UIToolkit
                 return ExitCode.Failed;
             }
             if (outcome.styleSheets == null)
-                cmd.Result.Write(new { path, applied = outcome.results.Count, results = outcome.results, saved = true, import = outcome.import });
+                cmd.Result.Write(new { path, applied = outcome.results.Count, results = outcome.results, saved = true, import = outcome.import, importedReferences = outcome.importedReferences });
             else
-                cmd.Result.Write(new { path, applied = outcome.results.Count, results = outcome.results, saved = true, import = outcome.import,
+                cmd.Result.Write(new { path, applied = outcome.results.Count, results = outcome.results, saved = true, import = outcome.import, importedReferences = outcome.importedReferences,
                                        styleSheets = outcome.styleSheets.Select(l => new { l.src, l.sheet, l.exists, l.linked }).ToArray(), relinked = outcome.relinked, warnings = outcome.warnings });
             return ExitCode.Success;
         }
@@ -359,6 +361,13 @@ namespace UnityCLIExtensions.UIToolkit
             if (crlf) output = output.Replace("\n", "\r\n");
 
             bool imported = path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase);
+            // A <Template src> or <Style src> naming a file written to disk but not imported yet makes the importer
+            // reject the edit ("The specified URI refers to an invalid asset"): import those files first.
+            if (imported && !uss)
+            {
+                var refs = ImportUnimportedReferences(doc, path);
+                if (refs.Count > 0) outcome.importedReferences = refs;
+            }
             WriteText(full, output);
             if (!imported) { outcome.saved = true; return outcome; }
             var after = Import(path);
@@ -371,6 +380,9 @@ namespace UnityCLIExtensions.UIToolkit
             if (added.Count > 0)
             {
                 outcome.error = $"Unity's importer rejected the result: {OneLine(added[0])}";
+                if (added[0].IndexOf("refers to an invalid asset", StringComparison.OrdinalIgnoreCase) >= 0)
+                    outcome.error += " A <Template src> or <Style src> names a path that isn't an imported .uxml or .uss: check the path " +
+                                     "(relative to this file, or /Assets/...), or import the file first (cliext.wait idle --refresh true).";
                 outcome.import = added.Select(OneLine).ToList();
                 return outcome;
             }
@@ -419,6 +431,28 @@ namespace UnityCLIExtensions.UIToolkit
             }
             outcome.styleSheets = links;
             outcome.warnings = StyleLinkWarnings(links, path);
+        }
+
+        /// <summary>
+        /// Imports the files the UXML's &lt;Template src&gt; and &lt;Style src&gt; name that exist on disk but aren't
+        /// imported yet (written by hand or by another tool since the last refresh). Returns their asset paths.
+        /// </summary>
+        internal static List<string> ImportUnimportedReferences(XDocument doc, string path)
+        {
+            var imported = new List<string>();
+            if (doc?.Root == null) return imported;
+            foreach (var e in doc.Root.DescendantsAndSelf().Where(x => x.Name.LocalName == "Template" || x.Name.LocalName == "Style"))
+            {
+                string src = (string)e.Attribute("src") ?? (string)e.Attribute("path") ?? "";
+                string target = StyleSrcPath(src, path);
+                if (string.IsNullOrEmpty(target) || imported.Contains(target)) continue;
+                if (!target.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && !target.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!File.Exists(FileUtil.GetPhysicalPath(target))) continue;
+                if (!string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(target, AssetPathToGUIDOptions.OnlyExistingAssets))) continue;
+                AssetDatabase.ImportAsset(target, ImportAssetOptions.ForceSynchronousImport);
+                imported.Add(target);
+            }
+            return imported;
         }
 
         /// <summary>Imports the asset, returning the warnings and errors Unity logged meanwhile.</summary>
@@ -830,6 +864,30 @@ namespace UnityCLIExtensions.UIToolkit
             return null;
         }
 
+        /// <summary>
+        /// The text an element shows as its own: a TextElement's text (Label, Button), else a string <c>text</c>
+        /// property (Foldout) or <c>label</c> property (a field's label). Null when it has none.
+        /// </summary>
+        internal static string LabelOf(VisualElement e)
+        {
+            if (e is TextElement t) return t.text;
+            const BindingFlags F = BindingFlags.Instance | BindingFlags.Public;
+            foreach (string prop in new[] { "text", "label" })
+            {
+                var p = e.GetType().GetProperty(prop, F);
+                if (p != null && p.PropertyType == typeof(string) && p.GetIndexParameters().Length == 0)
+                {
+                    try { if (p.GetValue(e) is string s && s.Length > 0) return s; } catch { }
+                }
+            }
+            return null;
+        }
+
+        private static IEnumerable<VisualElement> Ancestors(VisualElement e)
+        {
+            for (var x = e.parent; x != null; x = x.parent) yield return x;
+        }
+
         private static string PathOf(VisualElement e)
         {
             var parts = new List<string>();
@@ -873,6 +931,9 @@ namespace UnityCLIExtensions.UIToolkit
                    "Narrow the selector (#name, or a parent: \"#menu > Slider\") to pick one.";
         }
 
+        private static string Described(string selector, string text) =>
+            string.IsNullOrEmpty(text) ? selector : string.IsNullOrWhiteSpace(selector) ? $"--text {text}" : $"{selector} --text {text}";
+
         private static void WarnIfAmbiguous(CommandContext cmd, string selector, List<(string doc, VisualElement e)> match, string verb)
         {
             string w = AmbiguityWarning(selector, match.Select(m => m.e).ToList(), verb);
@@ -880,13 +941,37 @@ namespace UnityCLIExtensions.UIToolkit
         }
 
         /// <summary>The live elements matching <paramref name="selector"/>; not found, saying which part the tree lacks, when none do.</summary>
-        private static List<(string doc, VisualElement e)> QueryLive(string document, string selector, string window = null)
+        private static List<(string doc, VisualElement e)> QueryLive(string document, string selector, string window = null, string text = null)
         {
+            bool byText = !string.IsNullOrEmpty(text);
+            if (string.IsNullOrWhiteSpace(selector))
+            {
+                if (!byText) throw new AnimUsageException("Pass --selector (Type, #name, .class) or --text (the element's own text, such as a Foldout's or Button's), or both.");
+                selector = "*";
+            }
             var sel = new UITKSelector(selector);
             var roots = Roots(document, window);
             var found = new List<(string, VisualElement)>();
             foreach (var (name, root) in roots)
                 found.AddRange(sel.Match(root, e => e.Children(), e => e.parent, TypeName, e => e.name, e => e.GetClasses()).Select(e => (name, e)));
+            if (found.Count > 0 && byText)
+            {
+                var bySelector = found;
+                found = bySelector.Where(x => LabelOf(x.Item2) == text).ToList();
+                if (found.Count == 0) found = bySelector.Where(x => string.Equals(LabelOf(x.Item2), text, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (found.Count == 0)
+                {
+                    var labels = bySelector.Select(x => LabelOf(x.Item2)).Where(l => !string.IsNullOrWhiteSpace(l)).Distinct().ToList();
+                    var close = AnimationErrors.Close(text, labels);
+                    string where = selector == "*" ? "" : $" among the elements matching '{selector}'";
+                    throw new AnimNotFoundException($"No element has the text '{text}'{where}." +
+                                                    (close.Count > 0 ? $" Did you mean: {string.Join(", ", close)}?" : labels.Count > 0 ? $" Texts there: {string.Join(", ", labels.Take(15).Select(l => "'" + l + "'"))}." : ""));
+                }
+                // The element a text names is usually the control around it: a Foldout's text is on its Toggle's Label,
+                // a field's on its label. Keep the outermost match of each such chain (the Foldout, not its inner Label).
+                var set = new HashSet<VisualElement>(found.Select(x => x.Item2));
+                found = found.Where(x => !Ancestors(x.Item2).Any(set.Contains)).ToList();
+            }
             if (found.Count == 0)
             {
                 var present = roots.SelectMany(r => UITKSelector.Present(r.root, e => e.Children(), TypeName, e => e.name, e => e.GetClasses()));
@@ -934,13 +1019,14 @@ namespace UnityCLIExtensions.UIToolkit
             Name = "query", Tags = new[] { "cliext", "ui" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode Query(
             CommandContext cmd,
-            [CliArg("selector", "The selector", Required = true)] string selector,
+            [CliArg("selector", "The selector (optional when --text is given)")] string selector = "",
+            [CliArg("text", "Pick the element by its own text (a Label's or Button's text, a Foldout's text, a field's label), with or without --selector; matched exactly, then ignoring case")] string text = "",
             [CliArg("document", "The UIDocument's GameObject")] string document = "",
             [CliArg("window", "An open EditorWindow (its title or class name) instead of the game's UIDocuments: its rootVisualElement")] string window = "")
         {
             try
             {
-                foreach (var (doc, e) in QueryLive(document, selector, window))
+                foreach (var (doc, e) in QueryLive(document, selector, window, text))
                     cmd.Result.WriteRecord(new { document = doc, path = PathOf(e), element = DescribeLive(e, 0) });
                 return ExitCode.Success;
             }
@@ -990,14 +1076,15 @@ namespace UnityCLIExtensions.UIToolkit
             Name = "click", Tags = new[] { "cliext", "ui" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode Click(
             CommandContext cmd,
-            [CliArg("selector", "Selector for the element: Type, #name, .class, combined and nested (\"#menu > Button.primary\")", Required = true)] string selector,
+            [CliArg("selector", "Selector for the element: Type, #name, .class, combined and nested (\"#menu > Button.primary\"); optional when --text is given")] string selector = "",
+            [CliArg("text", "Pick the element by its own text (a Label's or Button's text, a Foldout's text, a field's label), with or without --selector; matched exactly, then ignoring case")] string text = "",
             [CliArg("document", "The UIDocument's GameObject")] string document = "",
             [CliArg("window", "An open EditorWindow (its title or class name) instead of the game's UIDocuments: its rootVisualElement")] string window = "")
         {
             if (string.IsNullOrWhiteSpace(window) && !NeedPlayMode(cmd, "click")) return ExitCode.Failed;
             try
             {
-                var match = QueryLive(document, selector, window);
+                var match = QueryLive(document, selector, window, text);
                 var e = match[0].e;
                 // A Label or icon inside a Button clicks the Button.
                 var button = e as Button ?? e.GetFirstAncestorOfType<Button>();
@@ -1016,7 +1103,7 @@ namespace UnityCLIExtensions.UIToolkit
                 }
                 // Name the target before its handlers run: a handler that rebuilds the UI can remove it from the tree.
                 string path = PathOf(target);
-                WarnIfAmbiguous(cmd, selector, match, "clicked");
+                WarnIfAmbiguous(cmd, Described(selector, text), match, "clicked");
                 using (var submit = NavigationSubmitEvent.GetPooled()) { submit.target = target; target.SendEvent(submit); }
                 if (target.panel != null)
                 {
@@ -1036,15 +1123,16 @@ namespace UnityCLIExtensions.UIToolkit
             Name = "set_value", Tags = new[] { "cliext", "ui" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode SetValue(
             CommandContext cmd,
-            [CliArg("selector", "Selector for the element: Type, #name, .class, combined and nested (\"#menu > Button.primary\")", Required = true)] string selector,
             [CliArg("value", "The value as the field takes it: text, a number, true/false, or a dropdown choice", Required = true)] string value,
+            [CliArg("selector", "Selector for the element: Type, #name, .class, combined and nested (\"#menu > Button.primary\"); optional when --text is given")] string selector = "",
+            [CliArg("text", "Pick the element by its own text (a Label's or Button's text, a Foldout's text, a field's label), with or without --selector; matched exactly, then ignoring case")] string text = "",
             [CliArg("document", "The UIDocument's GameObject")] string document = "",
             [CliArg("window", "An open EditorWindow (its title or class name) instead of the game's UIDocuments: its rootVisualElement")] string window = "")
         {
             if (string.IsNullOrWhiteSpace(window) && !NeedPlayMode(cmd, "set_value")) return ExitCode.Failed;
             try
             {
-                var match = QueryLive(document, selector, window);
+                var match = QueryLive(document, selector, window, text);
                 var e = match[0].e;
                 string before = TextOf(e);
                 if (HasValue(e))
@@ -1073,7 +1161,7 @@ namespace UnityCLIExtensions.UIToolkit
                     cmd.Fail($"{PathOf(e)} didn't take '{value}': it still reads {before}.");
                     return ExitCode.Failed;
                 }
-                WarnIfAmbiguous(cmd, selector, match, "set");
+                WarnIfAmbiguous(cmd, Described(selector, text), match, "set");
                 cmd.Result.Write(new { element = PathOf(e), before, value = after, matches = match.Count });
                 return ExitCode.Success;
             }

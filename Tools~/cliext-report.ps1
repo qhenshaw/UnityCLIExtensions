@@ -409,11 +409,22 @@ foreach ($f in @($files) + @('README.txt')) {
 if ($notes.Count -gt 0) { $lines.Add(''); $lines.Add('NOT INCLUDED OR CUT'); foreach ($n in $notes) { $lines.Add("  - $n") } }
 [IO.File]::WriteAllText((Join-Path $stage 'README.txt'), (($lines -join "`r`n") + "`r`n"), $utf8)
 
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 New-Item -ItemType Directory -Force (Split-Path -Parent $Zip) | Out-Null
 $partial = "$Zip.partial"
 if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force }
-[IO.Compression.ZipFile]::CreateFromDirectory($stage, $partial, [IO.Compression.CompressionLevel]::Optimal, $false)
+# Entry names with '/': ZipFile.CreateFromDirectory on Windows PowerShell 5.1 (.NET Framework) writes '\', which
+# unzip tools on macOS and Linux (and GitHub's preview) take as part of a flat file name ("state\failures.jsonl").
+$archive = [IO.Compression.ZipFile]::Open($partial, [IO.Compression.ZipArchiveMode]::Create)
+try {
+    $stageRoot = (Get-Item -LiteralPath $stage).FullName.TrimEnd('\') + '\'
+    foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File) {
+        $entry = $file.FullName.Substring($stageRoot.Length).Replace('\', '/')
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry, [IO.Compression.CompressionLevel]::Optimal)
+    }
+}
+finally { $archive.Dispose() }
 if (Test-Path -LiteralPath $Zip) { Remove-Item -LiteralPath $Zip -Force }
 Move-Item -LiteralPath $partial $Zip    # the zip appears only when complete
 # The next -SinceLast report starts where this one started, so nothing recorded while it ran is missed.
