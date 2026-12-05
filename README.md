@@ -868,11 +868,11 @@ for a flipbook array, `cubemapConvolution`, ...); `--platform` writes a texture 
   humanoid clips on a model without a humanoid avatar, generic clips on a humanoid, an invalid avatar, animated paths
   the model doesn't have, curves for components it doesn't have (a SpriteRenderer clip on a 3D model), legacy clips.
   Exit 6 on a mismatch.
-- `pose --model Hero.fbx --output Assets/Anim/Poses/Cower.anim --muscles "Spine Front-Back=0.6;Left Arm Down-Up=-0.4"
+- `pose --model Hero.fbx --output Assets/Anim/Poses/Cower.anim --muscles "Spine Front-Back=-0.6;Left Arm Down-Up=-0.4"
   [--from Idle.anim --time 0.5 | --from-scene Hero] [--preview C:/Temp/cower.png]`: writes a humanoid pose clip,
   every muscle curve and the root (RootT/RootQ), constant over one frame (`--length` for longer), loop on. Muscles go
   by the names the avatar's Muscles tab shows (or the clip's own property names, `LeftHand.Thumb.1 Stretched`),
-  -1 to 1; a mistyped one gets "Did you mean". Muscles not given come from the base pose: the neutral pose (every
+  -1 to 1 (a negative Front-Back bends forward, a negative Nod Down-Up looks down); a mistyped one gets "Did you mean". Muscles not given come from the base pose: the neutral pose (every
   muscle 0) of `--model`, a humanoid clip at `--time`, or a character in the open scenes as it stands. The neutral
   pose is grounded (the lowest bone rests where the bind pose's does; `--ground true|false` to choose). `--preview`
   renders the pose on the model to a PNG. An existing `--output` is refused unless `--overwrite true` (it keeps its

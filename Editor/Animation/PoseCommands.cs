@@ -25,7 +25,7 @@ namespace UnityCLIExtensions.Animation
         private const string Group = "cliext.anim";
 
         [CliGroupCommand(Group, "Write a humanoid pose clip (.anim with every muscle curve and the root, RootT/RootQ) from muscle values: --muscles \"Spine Front-Back=0.4;Left Arm Down-Up=-0.6\" " +
-                                "(names as the avatar's Muscles tab shows them; values -1 to 1). Muscles not given come from the base pose: the neutral pose (every muscle 0) of --model, " +
+                                "(names as the avatar's Muscles tab shows them; values -1 to 1; for Front-Back and Nod Down-Up, negative bends forward and down). Muscles not given come from the base pose: the neutral pose (every muscle 0) of --model, " +
                                 "--from a clip at --time (an .anim or Model.fbx@Clip), or --from-scene a humanoid character in the open scenes as it stands now. " +
                                 "--ground (default: on for the neutral pose) moves the root so the lowest bone rests where the bind pose's does. " +
                                 "--preview pose.png renders the pose on --model (or the scene character's prefab). --list true lists every muscle (with the base pose's value when there is one) and writes nothing. " +
@@ -129,7 +129,7 @@ namespace UnityCLIExtensions.Animation
                         : $"Pass --model (a humanoid model or prefab): {why}.");
                 }
                 HumanPose bind = default;
-                float bindLowest = 0;
+                float bindLowest = 0, bindFloor = 0;
                 if (source != null)
                 {
                     previewScene = EditorSceneManager.NewPreviewScene();
@@ -147,6 +147,7 @@ namespace UnityCLIExtensions.Animation
                     bodyHandler = new HumanPoseHandler(bodyAnimator.avatar, bodyAnimator.transform);
                     bodyHandler.GetHumanPose(ref bind);
                     bindLowest = LowestBone(bodyAnimator);
+                    bindFloor = BodyBounds(body, bodyAnimator).min.y;
                 }
 
                 // The base pose.
@@ -277,7 +278,7 @@ namespace UnityCLIExtensions.Animation
                 if (previewPath != null)
                 {
                     bodyHandler.SetHumanPose(ref pose);
-                    rendered = RenderPreview(body, previewScene.Value, previewPath);
+                    rendered = RenderPreview(body, previewScene.Value, previewPath, bindFloor);
                 }
 
                 var summary = (new
@@ -291,7 +292,7 @@ namespace UnityCLIExtensions.Animation
                     loop,
                     muscles = given.ToDictionary(kv => HumanTrait.MuscleName[kv.Key], kv => kv.Value),
                     root = new { position = new[] { Round(pose.bodyPosition.x), Round(pose.bodyPosition.y), Round(pose.bodyPosition.z) }, rotation = new[] { Round(q.x), Round(q.y), Round(q.z), Round(q.w) } },
-                    grounded = doGround && bodyHandler != null ? true : (bool?)null,
+                    grounded = doGround && bodyHandler != null,
                     groundShift = doGround && bodyHandler != null ? Round(groundShift) : (float?)null,
                     preview = rendered
                 });
@@ -459,13 +460,12 @@ namespace UnityCLIExtensions.Animation
             return low == float.MaxValue ? 0 : low;
         }
 
-        // ---------------------------------------------------------------------------------------------------------
-        // Preview
-
-        /// <summary>Renders the posed body in its preview scene from the front three-quarter view to a 768x768 PNG. Returns the path.</summary>
-        private static string RenderPreview(GameObject body, Scene scene, string path)
+        /// <summary>
+        /// The body as drawn: each skinned mesh baked in its current pose, other renderers' bounds, and the human bones
+        /// (a big head mesh can sit well above the Head bone).
+        /// </summary>
+        private static Bounds BodyBounds(GameObject body, Animator animator)
         {
-            var animator = body.GetComponentInChildren<Animator>(true);
             var bounds = new Bounds(animator.GetBoneTransform(HumanBodyBones.Hips).position, Vector3.zero);
             foreach (HumanBodyBones b in Enum.GetValues(typeof(HumanBodyBones)))
             {
@@ -473,12 +473,42 @@ namespace UnityCLIExtensions.Animation
                 var t = animator.GetBoneTransform(b);
                 if (t != null) bounds.Encapsulate(t.position);
             }
-            bounds.Expand(bounds.size.magnitude * 0.15f + 0.1f);
+            var baked = new Mesh();
+            try
+            {
+                foreach (var r in body.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r is SkinnedMeshRenderer smr)
+                    {
+                        if (smr.sharedMesh == null) continue;
+                        smr.BakeMesh(baked, true);
+                        var local = baked.bounds;
+                        for (int i = 0; i < 8; i++)
+                            bounds.Encapsulate(smr.transform.TransformPoint(local.center + Vector3.Scale(local.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1))));
+                    }
+                    else if (r is MeshRenderer) bounds.Encapsulate(r.bounds);
+                }
+            }
+            finally { Object.DestroyImmediate(baked); }
+            return bounds;
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // Preview
+
+        /// <summary>Renders the posed body in its preview scene from the front three-quarter view to a 768x768 PNG. Returns the path.</summary>
+        private static string RenderPreview(GameObject body, Scene scene, string path, float floor)
+        {
+            var animator = body.GetComponentInChildren<Animator>(true);
+            var bounds = BodyBounds(body, animator);
+            bounds.Encapsulate(new Vector3(bounds.center.x, floor, bounds.center.z));
+            bounds.Expand(bounds.size.magnitude * 0.12f + 0.05f);
 
             var lightGo = new GameObject("cliext pose light") { hideFlags = HideFlags.HideAndDontSave };
             var camGo = new GameObject("cliext pose camera") { hideFlags = HideFlags.HideAndDontSave };
             RenderTexture rt = null;
             Texture2D tex = null;
+            GameObject floorGo = null;
             try
             {
                 SceneManager.MoveGameObjectToScene(lightGo, scene);
@@ -487,6 +517,14 @@ namespace UnityCLIExtensions.Animation
                 light.type = LightType.Directional;
                 light.intensity = 1.2f;
                 lightGo.transform.rotation = Quaternion.Euler(40, 150, 0);
+
+                // A floor where the bind pose stands, so a floating or sunk pose shows.
+                floorGo = GameObject.CreatePrimitive(PrimitiveType.Plane);
+                floorGo.hideFlags = HideFlags.HideAndDontSave;
+                SceneManager.MoveGameObjectToScene(floorGo, scene);
+                Object.DestroyImmediate(floorGo.GetComponent<Collider>());
+                floorGo.transform.position = new Vector3(bounds.center.x, floor, bounds.center.z);
+                floorGo.transform.localScale = Vector3.one * Mathf.Max(0.2f, bounds.size.magnitude * 0.3f);
 
                 var cam = camGo.AddComponent<Camera>();
                 cam.scene = scene;
@@ -526,6 +564,7 @@ namespace UnityCLIExtensions.Animation
                 if (tex != null) Object.DestroyImmediate(tex);
                 Object.DestroyImmediate(camGo);
                 Object.DestroyImmediate(lightGo);
+                if (floorGo != null) Object.DestroyImmediate(floorGo);
             }
         }
     }
