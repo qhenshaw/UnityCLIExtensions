@@ -280,7 +280,7 @@ namespace UnityCLIExtensions.Animation
         // ---------------------------------------------------------------------------------------------------------
         // AnimationClip keys and events
 
-        private static AnimationClip ClipAt(string path)
+        internal static AnimationClip ClipAt(string path)
         {
             string given = path;
             path = FromGuid(path);
