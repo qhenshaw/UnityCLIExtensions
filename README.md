@@ -874,7 +874,7 @@ for a flipbook array, `cubemapConvolution`, ...); `--platform` writes a texture 
   by the names the avatar's Muscles tab shows (or the clip's own property names, `LeftHand.Thumb.1 Stretched`),
   -1 to 1 (a negative Front-Back bends forward, a negative Nod Down-Up looks down); a mistyped one gets "Did you mean". Muscles not given come from the base pose: the neutral pose (every
   muscle 0) of `--model`, a humanoid clip at `--time`, or a character in the open scenes as it stands. The neutral
-  pose is grounded (the lowest bone rests where the bind pose's does; `--ground true|false` to choose). `--preview`
+  pose is grounded (the body's lowest point rests where the bind pose's does; `--ground true|false` to choose). `--preview`
   renders the pose on the model to a PNG. An existing `--output` is refused unless `--overwrite true` (it keeps its
   GUID). `--list true` lists every muscle with its clip property, bone and the base pose's value, and writes nothing.
 

@@ -78,7 +78,7 @@ A humanoid clip stores muscles (-1 to 1) and the root (RootT/RootQ), not bone ro
 3. Look at the `--preview` PNG (front three-quarter view, with a floor where the bind pose stands) before using the clip; adjust and rerun with
    `--overwrite true` (the clip keeps its GUID, so states using it update).
 
-The neutral pose is grounded (the lowest bone rests where the bind pose's does); `--from` and `--from-scene` keep
+The neutral pose is grounded (the body's lowest point rests where the bind pose's does); `--from` and `--from-scene` keep
 their root unless `--ground true`. Put the clip in a state or blend tree with `cliext.animator edit`, usually on a
 layer with an avatar mask so only part of the body takes the pose.
 

@@ -27,7 +27,7 @@ namespace UnityCLIExtensions.Animation
         [CliGroupCommand(Group, "Write a humanoid pose clip (.anim with every muscle curve and the root, RootT/RootQ) from muscle values: --muscles \"Spine Front-Back=0.4;Left Arm Down-Up=-0.6\" " +
                                 "(names as the avatar's Muscles tab shows them; values -1 to 1; for Front-Back and Nod Down-Up, negative bends forward and down). Muscles not given come from the base pose: the neutral pose (every muscle 0) of --model, " +
                                 "--from a clip at --time (an .anim or Model.fbx@Clip), or --from-scene a humanoid character in the open scenes as it stands now. " +
-                                "--ground (default: on for the neutral pose) moves the root so the lowest bone rests where the bind pose's does. " +
+                                "--ground (default: on for the neutral pose) moves the root so the body's lowest point (its mesh, or bones without one) rests where the bind pose's does. " +
                                 "--preview pose.png renders the pose on --model (or the scene character's prefab). --list true lists every muscle (with the base pose's value when there is one) and writes nothing. " +
                                 "Refuses an existing --output unless --overwrite true (the clip keeps its GUID).",
             Name = "pose", Tags = new[] { "cliext", "animation" }, Effect = CommandEffect.Destructive)]
@@ -39,7 +39,7 @@ namespace UnityCLIExtensions.Animation
             [CliArg("from", "Base pose from a humanoid clip: an .anim, or Model.fbx@Clip (not with --from-scene)")] string from = "",
             [CliArg("time", "Seconds into --from (default 0)")] double time = 0,
             [CliArg("from-scene", "Base pose from a humanoid character in the open scenes, by name or hierarchy path (not with --from)")] string fromScene = "",
-            [CliArg("ground", "auto, true or false: move the root so the lowest bone rests where the bind pose's does (auto: on for the neutral pose, off with --from or --from-scene)")] string ground = "auto",
+            [CliArg("ground", "auto, true or false: move the root so the body's lowest point rests where the bind pose's does (auto: on for the neutral pose, off with --from or --from-scene)")] string ground = "auto",
             [CliArg("length", "Clip length in seconds (default one frame: a pose)")] double length = 0,
             [CliArg("frame-rate", "The clip's frame rate")] double frameRate = 30,
             [CliArg("loop", "Loop time on, so a state holding the pose doesn't end")] bool loop = true,
@@ -207,19 +207,21 @@ namespace UnityCLIExtensions.Animation
 
                 foreach (var kv in given) pose.muscles[kv.Key] = kv.Value;
 
-                // Ground: move the body up or down so the lowest bone rests at the bind pose's lowest bone. The body
+                // Ground: move the body up or down so its lowest point rests at the bind pose's. The body
                 // position's units aren't the transforms' (they are scaled by the avatar's human scale), so the
                 // correction is solved from two measurements.
                 float groundShift = 0;
                 if (doGround && bodyHandler != null)
                 {
                     var anim = body.GetComponentInChildren<Animator>(true);
+                    bool hasMesh = body.GetComponentsInChildren<Renderer>(true).Any(r => r is SkinnedMeshRenderer || r is MeshRenderer);
                     float Miss(float shift)
                     {
                         var p = pose;
                         p.bodyPosition += Vector3.up * shift;
                         bodyHandler.SetHumanPose(ref p);
-                        return LowestBone(anim) - bindLowest;
+                        // The mesh when the body has one (a folded knee rests on its skin, not its bone), else the bones.
+                        return hasMesh ? BodyBounds(body, anim).min.y - bindFloor : LowestBone(anim) - bindLowest;
                     }
                     float m0 = Miss(0);
                     if (Mathf.Abs(m0) > 1e-4f)
