@@ -53,7 +53,7 @@ namespace UnityCLIExtensions.TestRunner
                 if (TestRuns.Active() is TestRunRecord active)
                 {
                     cmd.Result.Write(active);
-                    cmd.Fail($"Run {active.runId} ({active.mode} mode, {active.matched} tests, started {active.startedUtc}) is still {active.status}: Play mode is its own. " +
+                    cmd.Fail($"Run {active.runId} ({active.mode} mode, {active.matched} test{(active.matched == 1 ? "" : "s")}, started {active.startedUtc}) is still {active.status}: Play mode is its own. " +
                              $"Nothing was started. Read it with: unity command cliext.test result --run-id {active.runId} --wait true, then run again (or end it with editor.playmode stop).");
                     return ExitCode.Failed;
                 }
@@ -99,7 +99,7 @@ namespace UnityCLIExtensions.TestRunner
             if (testMode == TestMode.PlayMode || !wait)
             {
                 cmd.Result.Write(record);
-                cmd.Log.Info($"Started run {record.runId} ({matched.Count} tests). Read it with: unity command cliext.test result --run-id {record.runId} --wait true");
+                cmd.Log.Info($"Started run {record.runId} ({matched.Count} test{(matched.Count == 1 ? "" : "s")}). Read it with: unity command cliext.test result --run-id {record.runId} --wait true");
                 return ExitCode.Success;
             }
             return await WaitFor(cmd, record.runId, timeoutInSeconds);
