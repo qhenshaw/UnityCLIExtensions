@@ -60,6 +60,26 @@ Nothing in cliext creates a state, transition, parameter, layer, track or timeli
   seconds. `edit_clip` refuses a model's clip and names `edit_clips`.
 - Read back: `cliext.anim takes` (events per clip) or `cliext.anim clip --path <model>@<clip>` (time in seconds).
 
+## Humanoid pose clips
+
+A humanoid clip stores muscles (-1 to 1) and the root (RootT/RootQ), not bone rotations, so write a held pose with
+`cliext.anim pose`, not key by key or with a `HumanPoseHandler` snippet:
+
+1. Names: `cliext.anim pose --list true --format json` lists every muscle as the avatar's Muscles tab shows it
+   (`Spine Front-Back`, `Left Arm Down-Up`, `Left Thumb 1 Stretched`), its clip property and bone. Add `--model`,
+   `--from` or `--from-scene` to see the base pose's values. A mistyped name gets "Did you mean".
+2. Write: `cliext.anim pose --model <humanoid model or prefab> --output Assets/<...>/Cower.anim
+   --muscles "Spine Front-Back=0.6;Left Arm Down-Up=-0.4" --preview C:/Temp/cower.png`. Muscles not given come from
+   the base pose: the neutral pose (every muscle 0), `--from <clip.anim or Model.fbx@Clip> --time 0.5`, or
+   `--from-scene <character>` as it stands now. Every muscle and the root are written, constant, over one frame
+   (`--length` for longer), loop on.
+3. Look at the `--preview` PNG (front three-quarter view) before using the clip; adjust and rerun with
+   `--overwrite true` (the clip keeps its GUID, so states using it update).
+
+The neutral pose is grounded (the lowest bone rests where the bind pose's does); `--from` and `--from-scene` keep
+their root unless `--ground true`. Put the clip in a state or blend tree with `cliext.animator edit`, usually on a
+layer with an avatar mask so only part of the body takes the pose.
+
 ## Timeline loop
 
 1. `animation.timeline create --path <t>.playable`, then `animation.timeline add_track --timeline <t> --track-type

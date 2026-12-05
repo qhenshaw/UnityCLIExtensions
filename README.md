@@ -868,6 +868,15 @@ for a flipbook array, `cubemapConvolution`, ...); `--platform` writes a texture 
   humanoid clips on a model without a humanoid avatar, generic clips on a humanoid, an invalid avatar, animated paths
   the model doesn't have, curves for components it doesn't have (a SpriteRenderer clip on a 3D model), legacy clips.
   Exit 6 on a mismatch.
+- `pose --model Hero.fbx --output Assets/Anim/Poses/Cower.anim --muscles "Spine Front-Back=0.6;Left Arm Down-Up=-0.4"
+  [--from Idle.anim --time 0.5 | --from-scene Hero] [--preview C:/Temp/cower.png]`: writes a humanoid pose clip,
+  every muscle curve and the root (RootT/RootQ), constant over one frame (`--length` for longer), loop on. Muscles go
+  by the names the avatar's Muscles tab shows (or the clip's own property names, `LeftHand.Thumb.1 Stretched`),
+  -1 to 1; a mistyped one gets "Did you mean". Muscles not given come from the base pose: the neutral pose (every
+  muscle 0) of `--model`, a humanoid clip at `--time`, or a character in the open scenes as it stands. The neutral
+  pose is grounded (the lowest bone rests where the bind pose's does; `--ground true|false` to choose). `--preview`
+  renders the pose on the model to a PNG. An existing `--output` is refused unless `--overwrite true` (it keeps its
+  GUID). `--list true` lists every muscle with its clip property, bone and the base pose's value, and writes nothing.
 
 ## Physics, NavMesh and quality settings
 Pipeline's `settings.*` commands read and set the basics (gravity, tags and layers, the quality level). These add:
@@ -1152,6 +1161,7 @@ All under `unity command --project-path <project>`:
 | `cliext.anim takes` / `edit_clips --path <model>` | A model's takes and imported clips (loop, root motion, masks, events). |
 | `cliext.anim clip` / `edit_clip --path <anim>` | Keys, events and settings on .anim clips. |
 | `cliext.anim mask` / `check` | Avatar masks, and whether clips fit a model. |
+| `cliext.anim pose --output <anim> --muscles "..."` | A humanoid pose clip from muscle values, on the neutral pose, a clip or a scene character; `--preview` renders it. |
 | `cliext.physics layers` / `matrix` / `set_matrix` / `material` / `raycast` | Layer names, collision matrix, physics materials (and putting them on colliders), raycasts. |
 | `cliext.navmesh settings` / `set` / `query` / `obstacle` / `surfaces` / `bake` | NavMesh areas, agents, paths, obstacles, surfaces and baking. |
 | `cliext.quality levels` / `set` / `graphics` | Quality levels, platform defaults, graphics APIs. |
