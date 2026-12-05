@@ -19,14 +19,14 @@ namespace UnityCLIExtensions.TestRunner
         private const string Group = "cliext.test";
 
         [CliGroupCommand(Group, "Run tests and return that run's own result: counts and each failure with its message. The filter is matched first (--filter-type name: part of the full name; " +
-                                "exact; assembly; category), and a filter that matches nothing fails with the closest names. Refuses while an open scene has unsaved changes (the Test Runner would stop at a save prompt). " +
+                                "exact; assembly; category; several alternatives separated by | or a comma, such as \"DungeonTests|SpawnTests\"), and a filter that matches nothing fails with the closest names. Refuses while an open scene has unsaved changes (the Test Runner would stop at a save prompt). " +
                                 "Edit Mode waits for the result; Play Mode reloads the domain, so it returns the run id: read it with cliext.test result --wait true. " +
                                 "A Play Mode run clears the Play Mode start scene (EditorSceneManager.playModeStartScene) for the run and puts it back after (startSceneCleared), " +
                                 "and closes the Test Runner's InitTestScene left open by a stopped run.",
             Name = "run", Tags = new[] { "cliext", "tests" }, MainThreadRequired = true, Effect = CommandEffect.Destructive)]
         internal static async Task<ExitCode> Run(
             CommandContext cmd,
-            [CliArg("filter", "What to run (empty: every test in the mode)")] string filter = "",
+            [CliArg("filter", "What to run (empty: every test in the mode); A|B or A,B runs the tests matching either")] string filter = "",
             [CliArg("filter-type", "name (part of the full name), exact, assembly or category")] string filterType = "name",
             [CliArg("mode", "edit or play")] string mode = "edit",
             [CliArg("wait", "Wait for the result (Edit Mode only; a Play Mode run returns at once)")] bool wait = true,
@@ -46,7 +46,19 @@ namespace UnityCLIExtensions.TestRunner
                 cmd.Fail(why + " Nothing was started, so cliext.test result without --run-id reports this refusal, not the run before it.");
                 return code;
             }
-            if (EditorApplication.isPlayingOrWillChangePlaymode) return Refuse("Stop Play mode first (editor.playmode stop).");
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                // Play mode may be a cliext.test run still going: say so, and don't record a refusal that would hide
+                // that run from cliext.test result.
+                if (TestRuns.Active() is TestRunRecord active)
+                {
+                    cmd.Result.Write(active);
+                    cmd.Fail($"Run {active.runId} ({active.mode} mode, {active.matched} tests, started {active.startedUtc}) is still {active.status}: Play mode is its own. " +
+                             $"Nothing was started. Read it with: unity command cliext.test result --run-id {active.runId} --wait true, then run again (or end it with editor.playmode stop).");
+                    return ExitCode.Failed;
+                }
+                return Refuse("Stop Play mode first (editor.playmode stop).");
+            }
             if (EditorApplication.isCompiling)
                 return Refuse("The Editor is compiling: wait with Tools~/cliext-wait.ps1 (it rides out the domain reload that ends a compile), then run again.");
             var leftovers = TestRuns.DiscardLeftoverTestScenes();
@@ -69,7 +81,7 @@ namespace UnityCLIExtensions.TestRunner
             {
                 var all = TestRuns.Match(root, "", "name");
                 var assemblies = all.Select(TestRuns.AssemblyOf).Where(a => a != null).Distinct().OrderBy(a => a).ToList();
-                var close = Closest(all.Select(t => t.FullName), filter ?? "");
+                var close = TestRuns.Alternatives(filter).SelectMany(a => Closest(all.Select(t => t.FullName), a)).Distinct().Take(6).ToList();
                 // The filter may name tests of the other mode (a PlayMode assembly run with the default --mode edit).
                 var otherMode = testMode == TestMode.EditMode ? TestMode.PlayMode : TestMode.EditMode;
                 int inOther = 0;
@@ -102,9 +114,21 @@ namespace UnityCLIExtensions.TestRunner
             [CliArg("timeout", "Seconds to wait")] double timeoutInSeconds = 600)
         {
             cmd.Track();
+            string given = (runId ?? "").Trim();
+            if (given.Equals("true", StringComparison.OrdinalIgnoreCase) || given.Equals("false", StringComparison.OrdinalIgnoreCase))
+            {
+                cmd.Fail($"'{given}' isn't a run id: --wait takes its value after it (--wait true), and --run-id is the id cliext.test run returned (runId), not its time.");
+                return ExitCode.InvalidUsage;
+            }
             if (string.IsNullOrWhiteSpace(runId))
             {
-                if (TestRuns.LastRefusal() is string refused)
+                // A run still going wins over a refusal recorded while it ran (a second run sent during a Play Mode run).
+                if (TestRuns.Active() is TestRunRecord active)
+                {
+                    if (TestRuns.LastRefusal() is string during) cmd.Log.Warning($"Reading run {active.runId}, still {active.status}; {during}");
+                    runId = active.runId;
+                }
+                else if (TestRuns.LastRefusal() is string refused)
                 {
                     cmd.Fail($"No result to read: {refused} Pass --run-id to read an earlier run.");
                     return ExitCode.NotFound;
@@ -114,8 +138,16 @@ namespace UnityCLIExtensions.TestRunner
             if (string.IsNullOrWhiteSpace(runId)) { cmd.Fail("No run has been started with cliext.test run."); return ExitCode.NotFound; }
             if (wait) return await WaitFor(cmd, runId, timeoutInSeconds);
             var record = TestRuns.Load(runId);
-            if (record == null) { cmd.Fail($"No run '{runId}'."); return ExitCode.NotFound; }
+            if (record == null) { cmd.Fail(NoRun(runId)); return ExitCode.NotFound; }
             return Report(cmd, record);
+        }
+
+        /// <summary>"No run" naming the latest run id, and the mix-up of a start time with the id.</summary>
+        private static string NoRun(string runId)
+        {
+            string latest = TestRuns.LatestRunId;
+            string hint = DateTime.TryParse(runId, out _) ? " That is a time, not a run id: pass the runId that cliext.test run returned." : "";
+            return $"No run '{runId}'.{hint}" + (string.IsNullOrEmpty(latest) ? "" : $" The latest run is {latest}.");
         }
 
         private static async Task<ExitCode> WaitFor(CommandContext cmd, string runId, double timeoutInSeconds)
@@ -125,7 +157,7 @@ namespace UnityCLIExtensions.TestRunner
             while (true)
             {
                 var record = TestRuns.Load(runId);
-                if (record == null) { cmd.Fail($"No run '{runId}'."); return ExitCode.NotFound; }
+                if (record == null) { cmd.Fail(NoRun(runId)); return ExitCode.NotFound; }
                 if (record.status == "completed" || record.status == "failed" || record.status == "error") return Report(cmd, record);
                 if (clock.Elapsed.TotalSeconds >= budget)
                 {
@@ -150,7 +182,8 @@ namespace UnityCLIExtensions.TestRunner
             if (record.status == "completed") return ExitCode.Success;
             if (record.status == "failed")
             {
-                foreach (var f in record.failures.Take(5)) cmd.Fail($"{f.result}: {f.fullName}: {f.message}");
+                // The project's tests failing: reported, but not a failure of cliext.test, so not in the failure log.
+                foreach (var f in record.failures.Take(5)) cmd.FailProject($"{f.result}: {f.fullName}: {f.message}");
                 return ExitCode.Failed;
             }
             if (record.status == "error") { cmd.Fail("The run itself failed; see the console."); return ExitCode.Failed; }

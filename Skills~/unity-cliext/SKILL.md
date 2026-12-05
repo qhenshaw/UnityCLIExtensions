@@ -25,7 +25,9 @@ scripts named below are in `{{cliext-tools}}` (`cliext-wait.ps1`, `cliext-run.ps
    blocks the Editor.
 3. `cliext.compile diagnostics --warnings false`: the errors with file, line, column and code. Fix and repeat.
 4. `cliext.test affected` (from git) or `cliext-test.ps1`, then `cliext.test run --filter <assembly> --filter-type
-   assembly`. A Play Mode run returns a run id: wait, then `cliext.test result --wait true`.
+   assembly`. A Play Mode run returns a run id: wait, then `cliext.test result --wait true`. Several fixtures or
+   tests in one run: `--filter "DungeonTests|SpawnTests"` (a comma works too). One Play Mode run at a time: a run sent
+   while one is going is refused with that run's id, and `result` keeps reading the run in progress.
 
 ## Rules
 

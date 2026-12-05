@@ -1,6 +1,19 @@
 # Changelog
 All notable changes to Unity CLI Extensions. Versions are git tags: install one with `https://github.com/qhenshaw/UnityCLIExtensions.git#<version>`.
 
+## 0.39.0
+Fixes from the fifth field report (the Guildies project, on 0.38.0: 5 field notes and 184 failure log entries).
+- `cliext.test run` sent while a Play Mode run is still going (Play mode is that run's own) is refused naming that run's id and how to read it, and is no longer recorded as the latest refusal: `cliext.test result` without `--run-id` keeps reading the run in progress (a warning mentions the refused run). 42 of the report's entries were one agent polling `result` for 7 minutes after that refusal hid its run.
+- `cliext.test run --filter` takes alternatives separated by `|` or a comma: `"DungeonTests|SpawnTests"`. With a `(` in the filter (a test case's arguments), only `|` separates. Agents wrote both forms ten times; each matched nothing. A filter that matches nothing suggests close names for each alternative.
+- `cliext.test result --run-id true` (from `--wait` given without a value) exits 2 saying what went wrong, and `No run '<time>'` says a start time isn't a run id and names the latest run.
+- A run's failing tests are reported as before (exit 6, each failure) but no longer written to the failure log, which is for the package's own failures. They were about half of the report's entries, and each `result` read added them again. `cliext.playmode wait_until` logs a snippet's compile error once instead of twice.
+- `cliext.uitk query`, `click` and `set_value` take `--text`: pick an element by its own text (a Label's or Button's text, a Foldout's text, a field's label; exact, then ignoring case), alone or with `--selector`. The control around a text wins over its inner Label, so `set_value --text Magic --value true` opens an unnamed Foldout. An agent had used `script eval` for it.
+- `cliext.uitk edit` imports a file that a `<Template src>` or `<Style src>` names when it is on disk but not imported yet, before the edit's own import (`importedReferences` in the result). The importer had rejected the edit with "The specified URI refers to an invalid asset"; that error now says to check the path.
+- `cliext-play-capture.ps1` takes shots in the order given. A timed shot after a `NAME=FILE` shot is measured from that shot's capture; timed shots next to each other are still taken in time order. Every timed shot had been taken before every snippet shot, so one meant to come after a snippet shot showed the scene before it.
+- `cliext-report.ps1` writes zip entries with `/`: Windows PowerShell 5.1's `ZipFile.CreateFromDirectory` wrote `\`, which macOS and Linux unzip as flat file names (`state\failures.jsonl`).
+- `cliext-field-report.ps1` also reads the transcripts of the project's Claude Code worktrees, honours `CLAUDE_CONFIG_DIR`, and when it reads no transcript says which folders it looked in and how many files they held. The report had said only "Read 0 session ... transcripts" (and "0 failed ()").
+- Not in this release: a command to author humanoid pose clips from muscle values (field note 3), a feature to design separately.
+
 ## 0.38.0
 The plan's last two cross-cutting checks: either/or parameters and disk vs memory. On Unity 6.6, 246 EditMode tests and all 177 `cliext-clitest.ps1` checks pass (a full run; two Play-mode timing checks passed on a rerun, and skill freshness after the version bump).
 - Every command whose parameters go one or the other was tried with both, and with neither where one is needed. These used one and ignored the other; they now exit 2 naming both:

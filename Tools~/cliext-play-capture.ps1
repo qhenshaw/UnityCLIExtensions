@@ -25,10 +25,12 @@ Nothing is written into the project.
            Editor: a check of the quoting.
 Shots      One argument each after the named parameters, in either form:
            NAME@SECONDS   captured that many real seconds after the last -Run step (or after -Until, or once Play
-                          mode started). Taken first, in time order; the JSON reports when each was really taken.
+                          mode started), or after the snippet shot before it on the command line. Timed shots next to
+                          each other are taken in time order; the JSON reports when each was really taken.
            NAME=FILE or NAME=FILE|key=value;key=value   FILE is run with cliext.eval run, its {{key}} placeholders
-                          filled from the pairs, then the game view is saved. Taken after the timed shots, in order.
-           Each shot is saved as <Out>/NAME.png.
+                          filled from the pairs, then the game view is saved.
+           Shots are taken in the order given: `a@0 open=open.cs b@2` captures a, runs open.cs and captures open, then
+           captures b 2 s after open. Each shot is saved as <Out>/NAME.png.
 -Crop      x,y,w,h in capture pixels, applied to every shot before tiling (e.g. one UI panel).
 -Sheet     Tile the (cropped) shots left to right into one PNG with their names underneath.
 -Settle    Seconds to wait after a setup snippet before capturing (layout, animations). Default 0.5.
@@ -257,42 +259,50 @@ foreach ($line in $runSteps) {
 }
 $clock = [Diagnostics.Stopwatch]::StartNew()
 
-# 6. Timed shots, in time order, measured from the end of the -Run steps.
+# 6. The shots, in the order given. A run of timed shots is taken in time order, measured from the last -Run step or,
+# after a snippet shot, from that shot's capture; a snippet shot runs its setup snippet, settles and captures.
 $shots = @()
-$timed = @($Shot | Where-Object { $_ -match $timedPattern } | ForEach-Object {
-    $null = $_ -match $timedPattern
-    [pscustomobject]@{ Name = $Matches['name']; At = [double]::Parse($Matches['at'], [Globalization.CultureInfo]::InvariantCulture) }
-} | Sort-Object At)
-foreach ($t in $timed) {
-    $waitMs = [int](($t.At - $clock.Elapsed.TotalSeconds) * 1000)
-    if ($waitMs -gt 0) { Start-Sleep -Milliseconds $waitMs }
-    $takenAt = [Math]::Round($clock.Elapsed.TotalSeconds, 2)
-    $png = Join-Path $Out "$($t.Name).png"
+function Save-Shot([string]$name) {
+    $png = Join-Path $Out "$name.png"
     $cap = Invoke-Unity @('capture', 'game_view', '--output-path', $png, '--width', [string]$Width, '--height', [string]$Height)
-    if (-not (Test-Path $png)) { Fail "capture $($t.Name)" $cap.Output }
-    $shots += [ordered]@{ name = $t.Name; png = $png; at = $takenAt; late = [Math]::Round($takenAt - $t.At, 2) }
+    if (-not (Test-Path $png)) { Fail "capture $name" $cap.Output }
+    return $png
 }
-
-# 7. Snippet shots, in the order given.
-foreach ($spec in @($Shot | Where-Object { $_ -notmatch $timedPattern })) {
+$pendingTimed = New-Object System.Collections.ArrayList
+function Take-Timed {
+    foreach ($t in @($pendingTimed | Sort-Object At)) {
+        $waitMs = [int](($t.At - $clock.Elapsed.TotalSeconds) * 1000)
+        if ($waitMs -gt 0) { Start-Sleep -Milliseconds $waitMs }
+        $takenAt = [Math]::Round($clock.Elapsed.TotalSeconds, 2)
+        $png = Save-Shot $t.Name
+        $script:shots += [ordered]@{ name = $t.Name; png = $png; at = $takenAt; late = [Math]::Round($takenAt - $t.At, 2) }
+    }
+    $pendingTimed.Clear()
+}
+foreach ($spec in $Shot) {
+    if ($spec -match $timedPattern) {
+        [void]$pendingTimed.Add([pscustomobject]@{ Name = $Matches['name']; At = [double]::Parse($Matches['at'], [Globalization.CultureInfo]::InvariantCulture) })
+        continue
+    }
+    Take-Timed
     $s = Split-Spec $spec $true
     $setup = Invoke-Unity (@('cliext.eval', 'run', '--file', $s.File) + (VarsArgs $s.Vars))
     if ($setup.ExitCode -ne 0) { Fail "shot $($s.Name)" $setup.Output }
     Start-Sleep -Milliseconds ([int]($Settle * 1000))
-    $png = Join-Path $Out "$($s.Name).png"
-    $cap = Invoke-Unity @('capture', 'game_view', '--output-path', $png, '--width', [string]$Width, '--height', [string]$Height)
-    if (-not (Test-Path $png)) { Fail "capture $($s.Name)" $cap.Output }
+    $png = Save-Shot $s.Name
     $shots += [ordered]@{ name = $s.Name; png = $png; setup = $setup.Output.Trim() }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
 }
+Take-Timed
 
-# 8. Normal speed again, then leave Play mode.
+# 7. Normal speed again, then leave Play mode.
 Restore-TimeScale
 if (-not $Stay) {
     Invoke-Unity @('editor.playmode', 'stop') | Out-Null
     Wait-Idle 60 | Out-Null
 }
 
-# 9. Contact sheet (System.Drawing, no Python needed).
+# 8. Contact sheet (System.Drawing, no Python needed).
 $sheetPath = $null
 if ($Sheet -and $shots.Count -gt 0) {
     Add-Type -AssemblyName System.Drawing

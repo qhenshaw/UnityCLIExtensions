@@ -323,7 +323,10 @@ unity command cliext.test run --filter AddListener                 # part of the
 unity command cliext.test run --filter Smoke --filter-type category --mode play
 unity command cliext.test result --wait true --timeout 600         # the latest run (or --run-id <id>)
 ```
-`--filter-type` is `name` (part of the full name, the default), `exact`, `assembly` or `category`. A filter that
+`--filter-type` is `name` (part of the full name, the default), `exact`, `assembly` or `category`. Several
+alternatives go in one filter, separated by `|` or a comma: `--filter "DungeonTests|SpawnTests"` (with a `(` in the
+filter, as in a test case's arguments, only `|` separates). A run sent while a Play Mode run is still going is
+refused with that run's id, and `cliext.test result` keeps reading the run in progress. A filter that
 matches nothing fails (exit 13) with the test assemblies that exist and the closest fixture or test names, so
 `MesagingServiceTsts` suggests `UnityTools.Messaging.Tests.MessagingServiceTests`. The result has the counts and
 each failure with its message and stack trace; exit 0 when everything passed, 6 when a test failed. An Edit Mode run
@@ -394,8 +397,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File <package>/Tools~/cliext-play
   Several steps: `-Run "a","b"` (through `powershell -File` that arrives as the one string `a,b`, which the script
   splits again at each comma followed by `<group> <command>`), or one string with `;;` between them. `-DryRun` prints
   the steps as parsed and exits without touching the Editor.
-- A shot written `NAME@SECONDS` is captured that many real seconds after the last `-Run` step. Timed shots are taken
-  first, in time order, then the `NAME=FILE` ones. The JSON reports when each was really taken (`at`) and how far
+- A shot written `NAME@SECONDS` is captured that many real seconds after the last `-Run` step, or after the
+  `NAME=FILE` shot before it on the command line. Shots are taken in the order given (timed shots next to each other
+  in time order): `a@0 open=open.cs b@2` captures `a`, runs `open.cs` and captures `open`, then `b` 2 s later. Until
+  0.39.0 every timed shot was taken before every `NAME=FILE` one. The JSON reports when each was really taken (`at`) and how far
   after its target (`late`), since every capture takes a moment.
 
 ## Asset dependencies and scene diffs
@@ -761,6 +766,9 @@ once when one is null, and returns `styleSheets`, `relinked` and `warnings`.
   its change event fires) or a label's text.
 - `click` and `set_value` act on the first match and return `matches`; when the selector matches more than one, they
   warn naming the matches, so narrow it (`#name`, or a parent) to pick the one meant.
+- `query`, `click` and `set_value` take `--text` to pick an element by its own text: a Label's or Button's text, a
+  Foldout's text, a field's label (exact, then ignoring case), alone or with `--selector`. An unnamed Foldout opens
+  with `set_value --text Magic --value true`: the control around the text wins over its inner Label.
 
 ## Splines
 With the Splines package in the project, `cliext.splines` works with the SplineContainers in the open scenes:
@@ -1104,7 +1112,7 @@ All under `unity command --project-path <project>`:
 | `cliext.playmode time_scale --value <n>` | Sets `Time.timeScale` (slow motion for captures) and returns the previous value. |
 | `cliext.edits begin [--expire-after 300]` / `end` / `status` | An edit batch: no import or reload until `end`, which compiles once. |
 | `cliext.test affected [--files "a;b"] [--since HEAD] [--all true]` | The test assemblies a change affects, with the commands that run them. |
-| `cliext.test run [--filter f] [--filter-type name\|exact\|assembly\|category] [--mode edit\|play]` | Runs tests and returns that run's own result; an empty match fails (and says when the other `--mode` has matches). A Play Mode run clears a Play Mode start scene for the run and puts it back. |
+| `cliext.test run [--filter f] [--filter-type name\|exact\|assembly\|category] [--mode edit\|play]` | Runs tests and returns that run's own result (`A\|B` or `A,B` runs either); an empty match fails (and says when the other `--mode` has matches). A Play Mode run clears a Play Mode start scene for the run and puts it back. |
 | `cliext.test result [--run-id id] [--wait true]` | A run's result (default: the latest). |
 | `cliext.eval run --file f.cs [--vars "k=v;k=v"] [--print true]` | Runs a snippet with its `{{placeholders}}` filled. |
 | `cliext.playmode wait_until --file f.cs [--vars ...] [--timeout 60]` | Runs a snippet every second until it returns `ready`. |
@@ -1136,7 +1144,7 @@ All under `unity command --project-path <project>`:
 | `cliext.mppm players` / `activate` / `deactivate --player <n>` | Multiplayer Play Mode's virtual players: their state, and turning them on and off. |
 | `cliext.timeline inspect` / `edit` / `bind` / `director [--read objs] [--keep-pose true]` | Timeline clips, tracks, markers, bindings and scrubbing (Edit-mode scrubs put the bound objects back; the active clip per track). |
 | `cliext.uitk inspect` / `edit --path <uxml or uss>` | Read and edit UXML and USS, checked by the importer. |
-| `cliext.uitk tree` / `query` / `click` / `set_value` | The live visual tree, clicking and setting values (`matches`, and a warning for an ambiguous selector). |
+| `cliext.uitk tree` / `query` / `click` / `set_value` | The live visual tree, clicking and setting values (`matches`, and a warning for an ambiguous selector); `--text` picks an element by its text. |
 | `cliext.splines list` / `inspect` / `create` / `edit` / `sample` | SplineContainers, knots, and sampling. |
 | `cliext.addressables status` / `init` / `entries` / `edit` / `build` / `analyze` | Addressables groups, entries, builds and Analyze. |
 | `cliext.import batch --folder <f> --set "k=v;..."` | Import settings across many assets (a texture also takes TextureImporterSettings fields such as `flipbookRows`). |

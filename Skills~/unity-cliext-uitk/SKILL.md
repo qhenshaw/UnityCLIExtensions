@@ -31,6 +31,10 @@ reimports once when it is null: read `styleSheets`, `relinked` and `warnings`). 
 yourself, run `inspect` on the UXML: `linked: false` (or a warning) means run
 `cliext.uitk inspect --path <uxml> --reimport true`, which reimports it and relinks.
 
+A `<Template src>` or `<Style src>` that names a file you just wrote to disk (not imported yet) is imported before the
+edit's own import, and listed in `importedReferences`; the importer had rejected the edit with "The specified URI
+refers to an invalid asset". That error now means the path itself is wrong.
+
 The batch is all or nothing. An op that fails, an op that would change nothing ("would change nothing: the elements
 are already like that"), or an importer error or *new* importer warning (an unknown USS property, a bad value) saves
 nothing: exit 6, `saved: false`, `failedAt` and `error`; on an importer rejection the file is put back and reimported.
@@ -96,6 +100,10 @@ open windows. The window's layout runs first, so rects are real even if it hasn'
 - `query` and `tree` also work in Edit mode on documents with a live panel, before any game script ran: an Edit-mode
   read is not proof of Play-mode behaviour.
 - `click` and `set_value` act on the first match only (documents in GameObject-name order); select by `#name`.
+- An element with no name (a Foldout section of a debug menu, a Button made in code) is picked by its own text:
+  `--text Magic`, alone or with a selector (`--selector Foldout --text Magic`). The text is a Label's or Button's text,
+  a Foldout's text or a field's label; the control around a text wins over its inner Label, so
+  `set_value --text Magic --value true` opens the Foldout.
 - `click` sends a navigation submit and a left-button `ClickEvent` at the element's centre. Button `clicked` handlers
   and `ClickEvent` callbacks run (also ones that check `e.button == 0`);
   handlers on pointer or mouse events don't. It refuses disabled and hidden (`display: none`, `visibility: hidden`)

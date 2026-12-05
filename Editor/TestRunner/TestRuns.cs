@@ -141,6 +141,21 @@ namespace UnityCLIExtensions.TestRunner
         /// <summary>The run started last (by this package), or null.</summary>
         public static string LatestRunId => File.Exists(CurrentFile) ? File.ReadAllText(CurrentFile).Trim() : null;
 
+        /// <summary>
+        /// The latest run when it is still going (started or running) and the Editor can still be running it: a Play
+        /// Mode run while Play mode is on, an Edit Mode run started in this Editor session. Null otherwise, so a run left
+        /// "started" by a crashed Editor doesn't count.
+        /// </summary>
+        public static TestRunRecord Active()
+        {
+            var latest = Load(LatestRunId);
+            if (latest == null || (latest.status != "started" && latest.status != "running")) return null;
+            if (latest.mode == "play") return EditorApplication.isPlayingOrWillChangePlaymode ? latest : null;
+            return SessionState.GetString(ActiveEditRunKey, "") == latest.runId ? latest : null;
+        }
+
+        private const string ActiveEditRunKey = "CliExt.TestRuns.ActiveEditRun";
+
         private static string RefusedFile => Path.Combine(Folder, "refused.txt");
 
         /// <summary>
@@ -188,25 +203,37 @@ namespace UnityCLIExtensions.TestRunner
             void Walk(ITestAdaptor t) { if (t.HasChildren) foreach (var c in t.Children) Walk(c); else if (!t.IsSuite) leaves.Add(t); }
             Walk(root);
 
-            string f = (filter ?? "").Trim();
             string type = (filterType ?? "name").Trim().ToLowerInvariant();
-            if (f.Length == 0) return leaves;
+            var alternatives = Alternatives(filter);
+            if (alternatives.Count == 0) return leaves;
             switch (type)
             {
                 case "name":
-                    return leaves.Where(t => t.FullName.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+                    return leaves.Where(t => alternatives.Any(f => t.FullName.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
                 case "exact":
-                    return leaves.Where(t => string.Equals(t.FullName, f, StringComparison.Ordinal)).ToList();
+                    return leaves.Where(t => alternatives.Any(f => string.Equals(t.FullName, f, StringComparison.Ordinal))).ToList();
                 case "assembly":
                 {
-                    string name = f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? f.Substring(0, f.Length - 4) : f;
-                    return leaves.Where(t => string.Equals(AssemblyOf(t), name, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var names = alternatives.Select(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? f.Substring(0, f.Length - 4) : f).ToList();
+                    return leaves.Where(t => names.Any(n => string.Equals(AssemblyOf(t), n, StringComparison.OrdinalIgnoreCase))).ToList();
                 }
                 case "category":
-                    return leaves.Where(t => Ancestry(t).Any(a => a.Categories != null && a.Categories.Any(c => string.Equals(c, f, StringComparison.OrdinalIgnoreCase)))).ToList();
+                    return leaves.Where(t => Ancestry(t).Any(a => a.Categories != null && a.Categories.Any(c => alternatives.Any(f => string.Equals(c, f, StringComparison.OrdinalIgnoreCase))))).ToList();
                 default:
                     throw new ArgumentException($"Unknown filter type '{filterType}': use name (part of the full name), exact, assembly or category.");
             }
+        }
+
+        /// <summary>
+        /// A filter's alternatives: "A|B" and "A,B" match either (agents write both, as for Unity's -testFilter). A comma
+        /// inside a test case's arguments ("Fixture.Test(1,2)") doesn't split: with a '(' in the filter only '|' does.
+        /// </summary>
+        public static List<string> Alternatives(string filter)
+        {
+            string f = (filter ?? "").Trim();
+            if (f.Length == 0) return new List<string>();
+            char[] separators = f.IndexOf('(') >= 0 ? new[] { '|' } : new[] { '|', ',' };
+            return f.Split(separators).Select(x => x.Trim()).Where(x => x.Length > 0).Distinct().ToList();
         }
 
         private static IEnumerable<ITestAdaptor> Ancestry(ITestAdaptor t)
@@ -258,6 +285,7 @@ namespace UnityCLIExtensions.TestRunner
             s_Recorder.pending = null;
             Save(record);
             File.WriteAllText(CurrentFile, runId);
+            if (mode == TestMode.EditMode) SessionState.SetString(ActiveEditRunKey, runId);
             ClearRefusal();
             PruneRecords(KeepRecords);
             return Load(runId) ?? record;

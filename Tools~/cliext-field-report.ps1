@@ -62,7 +62,11 @@ if ($Since) {
     $sinceUtc = $parsed
 }
 $projectPath = (Resolve-Path -LiteralPath $Project).Path.TrimEnd('\', '/')
-if (-not $TranscriptRoot) { $TranscriptRoot = Join-Path $env:USERPROFILE '.claude\projects' }
+if (-not $TranscriptRoot) {
+    # Claude Code keeps its transcripts under CLAUDE_CONFIG_DIR when that is set, else under ~\.claude.
+    $configDir = $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' })
+    $TranscriptRoot = Join-Path $configDir 'projects'
+}
 if (-not $Out) { $Out = Join-Path $projectPath 'Library\CLIExtensions\field-report' }
 $tools = Split-Path -Parent $MyInvocation.MyCommand.Path
 $packageRoot = Split-Path -Parent $tools
@@ -632,17 +636,25 @@ public static class CliextFieldReport
         if (!Directory.Exists(dir) && Directory.Exists(transcriptRoot))
             dir = Directory.GetDirectories(transcriptRoot).FirstOrDefault(x => string.Equals(System.IO.Path.GetFileName(x), slug, StringComparison.OrdinalIgnoreCase)) ?? dir;
 
+        // The project's folder, and those of its Claude Code worktrees (<project>\.claude\worktrees\<name>, whose
+        // slug is the project's followed by "--claude-worktrees-"): sessions started there use the same Editor.
+        var dirs = new List<string>();
+        if (Directory.Exists(dir)) dirs.Add(dir);
+        if (Directory.Exists(transcriptRoot))
+            dirs.AddRange(Directory.GetDirectories(transcriptRoot).Where(x => System.IO.Path.GetFileName(x).StartsWith(slug + "--claude-worktrees-", StringComparison.OrdinalIgnoreCase)));
         var files = new List<KeyValuePair<string, bool>>();
-        if (Directory.Exists(dir))
+        foreach (string d in dirs)
         {
-            foreach (string f in Directory.GetFiles(dir, "*.jsonl")) files.Add(new KeyValuePair<string, bool>(f, false));
-            foreach (string s in Directory.GetDirectories(dir))
+            foreach (string f in Directory.GetFiles(d, "*.jsonl")) files.Add(new KeyValuePair<string, bool>(f, false));
+            foreach (string s in Directory.GetDirectories(d))
             {
                 string sub = System.IO.Path.Combine(s, "subagents");
                 if (Directory.Exists(sub)) foreach (string f in Directory.GetFiles(sub, "*.jsonl")) files.Add(new KeyValuePair<string, bool>(f, true));
             }
         }
+        int filesInFolders = files.Count;
         files = files.Where(f => File.GetLastWriteTimeUtc(f.Key) >= since).ToList();
+        int filesInWindow = files.Count;
 
         var transcripts = new List<Transcript>();
         foreach (var f in files)
@@ -995,6 +1007,9 @@ public static class CliextFieldReport
         report["since"] = since.ToString("yyyy-MM-ddTHH:mm:ssZ");
         report["transcriptFolder"] = dir;
         report["transcriptFolderFound"] = Directory.Exists(dir);
+        report["transcriptFolders"] = dirs.ToArray();
+        report["transcriptFilesInFolders"] = filesInFolders;
+        report["transcriptFilesInWindow"] = filesInWindow;
         report["transcripts"] = transcripts.Count(t => !t.IsSubagent);
         report["subagentTranscripts"] = transcripts.Count(t => t.IsSubagent);
         report["toolCalls"] = toolCalls;
@@ -1161,9 +1176,15 @@ public static class CliextFieldReport
         if (r["days"] == null) md.Append("since ").Append(r["since"]); else md.Append("the last ").Append(r["days"]).Append(" days (since ").Append(r["since"]).Append(")");
         md.Append(", generated ").Append(r["generated"]).Append(" in ").Append(r["seconds"]).Append(" s.\n\n");
         if (!(bool)r["transcriptFolderFound"]) md.Append("**No transcript folder at `").Append(r["transcriptFolder"]).Append("`**: only the failure log and the field notes are reported.\n\n");
+        else if (Convert.ToInt32(r["transcripts"]) == 0)
+            md.Append("**No transcript read** from `").Append(string.Join("`, `", (string[])r["transcriptFolders"])).Append("`: ")
+              .Append(r["transcriptFilesInFolders"]).Append(" transcript files there, ").Append(r["transcriptFilesInWindow"]).Append(" changed in the window. ")
+              .Append("A session started in another folder (a parent folder, another app) keeps its transcript under that folder's slug; a different Claude config folder, under its own projects folder: pass that one as -TranscriptRoot.\n\n");
         md.Append("Read ").Append(r["transcripts"]).Append(" session and ").Append(r["subagentTranscripts"]).Append(" subagent transcripts with ").Append(r["toolCalls"]).Append(" tool calls; ")
-          .Append(r["failedCalls"]).Append(" failed (")
-          .Append(string.Join(", ", ((Dictionary<string, object>)r["failedByCause"]).Select(x => x.Value + " " + x.Key))).Append("). ");
+          .Append(r["failedCalls"]).Append(" failed");
+        var causes = (Dictionary<string, object>)r["failedByCause"];
+        if (causes.Count > 0) md.Append(" (").Append(string.Join(", ", causes.Select(x => x.Value + " " + x.Key))).Append(")");
+        md.Append(". ");
         var notes = (Dictionary<string, object>)r["notes"]; var fails = (Dictionary<string, object>)r["failures"];
         md.Append(notes["count"]).Append(" field notes (").Append(notes["matched"]).Append(" matched to a call) and ")
           .Append(fails["count"]).Append(" failure log entries (").Append(fails["matched"]).Append(" matched to a call). ")
