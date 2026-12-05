@@ -466,6 +466,8 @@ namespace UnityCLIExtensions.Animation
         /// The body as drawn: each skinned mesh baked in its current pose, other renderers' bounds, and the human bones
         /// (a big head mesh can sit well above the Head bone).
         /// </summary>
+        private static readonly List<Vector3> s_Vertices = new List<Vector3>();
+
         private static Bounds BodyBounds(GameObject body, Animator animator)
         {
             var bounds = new Bounds(animator.GetBoneTransform(HumanBodyBones.Hips).position, Vector3.zero);
@@ -483,10 +485,11 @@ namespace UnityCLIExtensions.Animation
                     if (r is SkinnedMeshRenderer smr)
                     {
                         if (smr.sharedMesh == null) continue;
+                        // Every baked vertex in world space: the baked mesh's bounds can be stale (they didn't follow the pose).
                         smr.BakeMesh(baked, true);
-                        var local = baked.bounds;
-                        for (int i = 0; i < 8; i++)
-                            bounds.Encapsulate(smr.transform.TransformPoint(local.center + Vector3.Scale(local.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1))));
+                        baked.GetVertices(s_Vertices);
+                        var toWorld = smr.transform.localToWorldMatrix;
+                        foreach (var v in s_Vertices) bounds.Encapsulate(toWorld.MultiplyPoint3x4(v));
                     }
                     else if (r is MeshRenderer) bounds.Encapsulate(r.bounds);
                 }
